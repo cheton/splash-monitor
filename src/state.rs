@@ -13,8 +13,65 @@ pub const SWAP_HISTORY_CAP: usize = 80;
 
 const MIB: f64 = 1048576.0;
 
+const CPU_PERCENT: u8 = 70;
+const WARM_C: u8 = 70;
+const HOT_C: u8 = 80;
+
+#[derive(Default)]
+struct Threshold {
+    since: Option<i64>,
+    latched: bool,
+    fired: bool,
+}
+
+impl Threshold {
+    fn update(&mut self, value: Option<f64>, limit: u8, margin: u8, now: i64) {
+        self.fired = false;
+        if value.is_some_and(|v| v > f64::from(limit)) {
+            self.since.get_or_insert(now);
+            self.fired = !self.latched;
+            self.latched = true;
+        } else {
+            self.since = None;
+            // Missing data ends the streak but is not evidence of cooling.
+            if value.is_some_and(|v| v <= f64::from(limit - margin)) {
+                self.latched = false;
+            }
+        }
+    }
+
+    fn active(&self, limit: u8, now: i64) -> Option<Alert> {
+        Some(Alert {
+            limit,
+            seconds: now.saturating_sub(self.since?).max(0),
+            fired: self.fired,
+        })
+    }
+}
+
+#[derive(serde::Serialize)]
+pub struct Notification {
+    pub level: &'static str,
+    pub metric: &'static str,
+    pub value: f64,
+    pub threshold: f64,
+    pub over_for_seconds: i64,
+    #[serde(skip)]
+    pub message: &'static str,
+}
+
+pub(crate) struct Alert {
+    pub limit: u8,
+    pub seconds: i64,
+    pub fired: bool,
+}
+
 #[derive(Default)]
 pub struct DashboardState {
+    sampled_at: i64,
+    warm: Threshold,
+    hot: Threshold,
+    busy: Threshold,
     /// Rendered in-session history. Values are observed samples only.
     pub gpu_history: VecDeque<f64>,
     pub cpu_history: VecDeque<f64>,
@@ -66,6 +123,59 @@ pub struct FrameRates {
 }
 
 impl DashboardState {
+    /// Newly crossed levels for this frame, including both levels on a jump above 80°C.
+    pub fn notifications(&self, sample: &SystemSample) -> impl Iterator<Item = Notification> {
+        let temp = "cpu_package_celsius";
+        [
+            (
+                self.warm.fired,
+                "warning",
+                temp,
+                sample.cpu_package,
+                f64::from(WARM_C),
+                "Warning: CPU temperature over 70°C",
+            ),
+            (
+                self.hot.fired,
+                "critical",
+                temp,
+                sample.cpu_package,
+                f64::from(HOT_C),
+                "Critical: CPU temperature over 80°C",
+            ),
+            (
+                self.busy.fired,
+                "warning",
+                "cpu_active_ratio",
+                sample.cpu_active_ratio,
+                f64::from(CPU_PERCENT) / 100.0,
+                "Warning: CPU usage over 70%",
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(fired, level, metric, value, threshold, message)| {
+            fired.then_some(Notification {
+                level,
+                metric,
+                value: value?,
+                threshold,
+                message,
+                // A crossing always starts a new streak.
+                over_for_seconds: 0,
+            })
+        })
+    }
+
+    pub(crate) fn temperature_alert(&self) -> Option<Alert> {
+        self.hot
+            .active(HOT_C, self.sampled_at)
+            .or_else(|| self.warm.active(WARM_C, self.sampled_at))
+    }
+
+    pub(crate) fn cpu_alert(&self) -> Option<Alert> {
+        self.busy.active(CPU_PERCENT, self.sampled_at)
+    }
+
     /// Swap page counters are lifetime totals; rates need two samples and a
     /// positive elapsed time.
     pub fn update_swap(&mut self, sample: &SystemSample, now: i64) -> (Option<f64>, Option<f64>) {
@@ -251,6 +361,16 @@ impl DashboardState {
         let (volume_read, volume_write) = self.update_volume_io(sample, now);
         let output = self.update_inference(view, now);
 
+        self.sampled_at = now;
+        self.warm.update(sample.cpu_package, WARM_C, 2, now);
+        self.hot.update(sample.cpu_package, HOT_C, 2, now);
+        self.busy.update(
+            sample.cpu_active_ratio.map(|ratio| ratio * 100.0),
+            CPU_PERCENT,
+            5,
+            now,
+        );
+
         if let Some(percent) = sample.gpu_active_ratio {
             push(&mut self.gpu_history, percent * 100.0, HISTORY_CAP);
         }
@@ -319,5 +439,97 @@ fn push(history: &mut VecDeque<f64>, value: f64, cap: usize) {
     history.push_back(value);
     while history.len() > cap {
         history.pop_front();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn simultaneous_crossings_notify_once_per_level() {
+        let mut state = DashboardState::default();
+        let view = crate::status::parse_status(None);
+        let sample = SystemSample {
+            cpu_package: Some(82.3),
+            cpu_active_ratio: Some(0.85),
+            ..Default::default()
+        };
+        state.update_frame(&view, &sample, 1);
+        let events: Vec<_> = state.notifications(&sample).collect();
+        assert_eq!(events.len(), 3);
+        assert_eq!(
+            serde_json::to_value(&events[1]).unwrap(),
+            serde_json::json!({
+                "metric": "cpu_package_celsius", "level": "critical",
+                "threshold": 80.0, "value": 82.3, "over_for_seconds": 0
+            })
+        );
+        assert_eq!(events[2].threshold, 0.7);
+        assert_eq!(events[2].value, 0.85);
+        state.update_frame(&view, &sample, 2);
+        assert_eq!(state.notifications(&sample).count(), 0);
+    }
+
+    #[test]
+    fn temperature_levels_keep_independent_streaks() {
+        let mut state = DashboardState::default();
+        let view = crate::status::parse_status(None);
+        for (now, cpu_package, expected) in [
+            (0, Some(70.0), None),
+            (1, Some(70.1), Some((70, 0, true))),
+            (5, Some(80.0), Some((70, 4, false))),
+            (6, Some(80.1), Some((80, 0, true))),
+            (9, Some(82.3), Some((80, 3, false))),
+            (10, Some(80.0), Some((70, 9, false))),
+            (11, Some(81.0), Some((80, 0, false))),
+            (12, None, None),
+            (13, Some(81.0), Some((80, 0, false))),
+            (14, Some(78.0), Some((70, 1, false))),
+            (15, Some(81.0), Some((80, 0, true))),
+            (16, Some(70.0), None),
+            (17, Some(71.0), Some((70, 0, false))),
+            (18, Some(68.0), None),
+            (19, Some(71.0), Some((70, 0, true))),
+        ] {
+            let sample = SystemSample {
+                cpu_package,
+                ..Default::default()
+            };
+            state.update_frame(&view, &sample, now);
+            assert_eq!(
+                state
+                    .temperature_alert()
+                    .map(|a| (a.limit, a.seconds, a.fired)),
+                expected,
+                "at {now}"
+            );
+        }
+    }
+
+    #[test]
+    fn cpu_streak_resets_before_notification_rearms() {
+        let mut state = DashboardState::default();
+        let view = crate::status::parse_status(None);
+        for (now, cpu_active_ratio, expected) in [
+            (0, Some(0.70), None),
+            (1, Some(0.71), Some((0, true))),
+            (5, Some(0.90), Some((4, false))),
+            (6, Some(0.70), None),
+            (7, Some(0.71), Some((0, false))),
+            (8, None, None),
+            (9, Some(0.71), Some((0, false))),
+            (10, Some(0.66), None),
+            (11, Some(0.72), Some((0, false))),
+            (12, Some(0.65), None),
+            (13, Some(0.72), Some((0, true))),
+        ] {
+            let sample = SystemSample {
+                cpu_active_ratio,
+                ..Default::default()
+            };
+            state.update_frame(&view, &sample, now);
+            assert_eq!(state.cpu_alert().map(|a| (a.seconds, a.fired)), expected);
+        }
     }
 }

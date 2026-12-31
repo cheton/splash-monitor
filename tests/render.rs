@@ -36,6 +36,31 @@ const INFERENCE: &str = "[SPLASH] INFERENCE / REQUESTS";
 const HARDWARE: &str = "[LOCAL] CPU / GPU";
 const CACHE: &str = "[SPLASH] CACHE / KV SPILL";
 const LOCAL_MEMORY: &str = "[LOCAL] MEMORY";
+
+#[test]
+fn full_dashboard_prioritizes_hot_streak_and_restores_warm_elapsed() {
+    let mut h = common::Harness::with(
+        None,
+        SystemSample {
+            cpu_package: Some(75.0),
+            ..Default::default()
+        },
+    );
+    h.sample.cpu_package = Some(82.3);
+    h.state.update_frame(&h.view, &h.sample, common::NOW + 10);
+    h.sample.cpu_active_ratio = Some(0.75);
+    h.state.update_frame(&h.view, &h.sample, common::NOW + 200);
+    let screen = h.render(100, 30, false);
+    assert!(screen.contains("CPU 82.3°C - over 80°C for 3m 10s"));
+    assert!(!screen.contains("over 70°C"));
+    assert!(screen.contains("! CPU 75.0% - over 70% for 0s"));
+
+    h.sample.cpu_package = Some(80.0);
+    h.state.update_frame(&h.view, &h.sample, common::NOW + 201);
+    let screen = h.render(100, 30, false);
+    assert!(screen.contains("CPU 80.0°C - over 70°C for 3m 21s"));
+    assert!(!screen.contains("over 80°C"));
+}
 const DISK_IO: &str = "[LOCAL] DISK I/O";
 const MEMORY: &str = "[SPLASH] MEMORY / CONFIG";
 const STATUS: &str = "[SPLASH] STATUS";

@@ -112,6 +112,7 @@ fn missing_option_value_shows_usage() {
         "--theme",
         "--gateway",
         "--gateway-key",
+        "--notify-url",
         "--api-key",
     ] {
         let error = parse(&[flag]).expect_err("expected a CLI error");

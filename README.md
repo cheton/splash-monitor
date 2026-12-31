@@ -49,6 +49,7 @@ The machine that runs the binary needs no Rust toolchain.
 | `--api-key KEY` | Bearer token, when the server was started with `--api-key` or `SPLASH_API_KEY` |
 | `--gateway URL` | oMLX gateway base URL; when `/status` fails, read `{gateway}/admin/api/stats` instead |
 | `--gateway-key KEY` | Gateway Bearer token (`auth.api_key` in `~/.omlx/settings.json`) |
+| `--notify-url URL` | POST interactive threshold crossings as JSON (off by default) |
 | `-l, --log FILE` | Append one row per frame to a CSV file |
 | `--cache-dir PATH` | Select the local device to monitor for disk I/O using `PATH`, default `$TMPDIR` |
 | `--no-sensors` | Do not query hardware sensors |
@@ -59,6 +60,46 @@ The machine that runs the binary needs no Rust toolchain.
 | `--json` | Print one telemetry JSON sample to stdout, then exit |
 | `--fixtures PATH` | Read system telemetry from a JSON fixture file |
 | `-h, --help` | Show help |
+
+### Temperature and CPU alerts
+
+The full dashboard shows the highest active CPU package temperature threshold
+(70°C warning, 80°C critical) and a separate aggregate CPU warning above 70%.
+Each timer starts at the first sample strictly above its threshold. A missing
+reading or a reading at or below the threshold resets that timer.
+
+Interactive mode rings the terminal bell and requests a macOS notification
+once per crossing. A level rearms at 68°C, 78°C or 65% CPU, respectively.
+A jump from below 70°C to above 80°C fires both levels. `--once` and `--json`
+do not send alerts.
+
+**Phone alerts without running a server:** Install the ntfy app and subscribe
+to a long, random topic on `ntfy.sh`. Replace `YOUR_RANDOM_TOPIC` below with
+that same topic. Anyone who knows the topic can read or publish messages.
+
+```sh
+splash-monitor --notify-url "https://ntfy.sh/YOUR_RANDOM_TOPIC?tpl=yes&m=%7B%7B.level%7D%7D%3A%20%7B%7B.metric%7D%7D%20%7B%7B.value%7D%7D%20over%20%7B%7B.threshold%7D%7D"
+```
+
+The [inline template](https://docs.ntfy.sh/publish/#inline-templating) formats
+the JSON as `critical: cpu_package_celsius 82.3 over 80`. Use the topic URL,
+not the ntfy root endpoint, which requires a `topic` field in the body.
+
+Other webhooks receive the same JSON by POST. Delivery is asynchronous, with
+a three-second timeout and no retries. Example payload:
+
+```json
+{"level":"critical","metric":"cpu_package_celsius","value":82.3,"threshold":80.0,"over_for_seconds":0}
+```
+
+CPU usage uses `cpu_active_ratio` and a threshold of `0.7`. For providers
+that need a different JSON schema, point `--notify-url` at a relay that maps
+the event to the provider's fields. For example:
+
+- Bark: POST `{"device_key":"YOUR_KEY","body":"CPU temperature over 80°C"}` to `https://api.day.app/push`.
+- Pushcut: POST `{"text":"CPU temperature over 80°C"}` to `https://api.pushcut.io/YOUR_SECRET/notifications/CPU`.
+
+### Environment variables
 
 | Variable | Meaning |
 |:--|:--|

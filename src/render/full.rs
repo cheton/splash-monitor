@@ -317,7 +317,33 @@ fn render_hardware(
 
     let inner_width = rw - 4;
     let mut row = top + TABLE_FIRST_ROW;
-    match plan_table(frame, inner_width, top_h) {
+    for (alert, value, unit, color) in [
+        (
+            frame.state.temperature_alert(),
+            frame.sample.cpu_package,
+            "°C",
+            theme.critical,
+        ),
+        (frame.state.cpu_alert(), frame.hw_cpu(), "%", theme.hot),
+    ] {
+        if let (Some(alert), Some(value)) = (alert, value) {
+            let seconds = alert.seconds;
+            let elapsed = if seconds >= 60 {
+                format!("{}m {}s", seconds / 60, seconds % 60)
+            } else {
+                format!("{seconds}s")
+            };
+            let marker = if alert.fired { "! " } else { "  " };
+            let text = format!(
+                "{marker}CPU {value:.1}{unit} - over {}{unit} for {elapsed}",
+                alert.limit
+            );
+            grid.at(rx + 2, row, Some(color), &text, inner_width);
+            row += 1;
+        }
+    }
+    let alert_rows = row - (top + TABLE_FIRST_ROW);
+    match plan_table(frame, inner_width, top_h - alert_rows) {
         TablePlan::Cells {
             pitch,
             columns,

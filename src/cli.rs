@@ -22,6 +22,7 @@ pub struct Options {
     /// to `{gateway}/admin/api/stats`. `None` disables the fallback.
     pub gateway_url: Option<String>,
     pub gateway_key: Option<String>,
+    pub notify_url: Option<String>,
 }
 
 #[derive(Debug)]
@@ -65,6 +66,7 @@ Options:\n\
                            default http://127.0.0.1:8000 when only --gateway-key\n\
                            or SPLASH_GATEWAY_API_KEY is set\n\
       --gateway-key KEY    Bearer token for the oMLX gateway (its auth.api_key)\n\
+      --notify-url URL     POST interactive CPU and temperature alerts as JSON\n\
   -l, --log FILE           Append measurements to CSV\n\
       --cache-dir PATH     Device-wide disk I/O rows, default $TMPDIR\n\
       --no-sensors         Do not query optional hardware sensors\n\
@@ -150,6 +152,7 @@ pub fn parse(
     let mut json = false;
     let mut fixtures: Option<PathBuf> = None;
     let mut api_key = env_value(env, "SPLASH_API_KEY");
+    let mut notify_url = None;
     let mut gateway_url = env_value(env, "SPLASH_GATEWAY_URL");
     let mut gateway_key = env_value(env, "SPLASH_GATEWAY_API_KEY");
     let mut url_from_cli = None;
@@ -183,6 +186,7 @@ pub fn parse(
                 );
             }
             "--gateway-key" => gateway_key = Some(take_value("--gateway-key")?),
+            "--notify-url" => notify_url = Some(take_value("--notify-url")?),
             "--cache-dir" => cache_dir = Some(PathBuf::from(take_value("--cache-dir")?)),
             "--no-sensors" => sensors = false,
             "--once" => once = true,
@@ -207,6 +211,7 @@ pub fn parse(
                     api_key: None,
                     gateway_url: None,
                     gateway_key: None,
+                    notify_url: None,
                 })
             }
             _ => {
@@ -262,5 +267,6 @@ pub fn parse(
         api_key,
         gateway_url,
         gateway_key,
+        notify_url,
     })
 }
