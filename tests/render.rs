@@ -38,6 +38,21 @@ const CACHE: &str = "[SPLASH] CACHE / KV SPILL";
 const LOCAL_MEMORY: &str = "[LOCAL] MEMORY";
 
 #[test]
+fn package_curve_uses_the_same_scale_as_both_markers() {
+    let mut h = common::Harness::offline();
+    for (i, temp) in [60.0, 70.0, 80.0, 85.0].into_iter().enumerate() {
+        h.sample.cpu_package = Some(temp);
+        h.state
+            .update_frame(&h.view, &h.sample, common::NOW + i as i64);
+    }
+    let rows = h.visible_rows(100, 30);
+    let curve = rows.iter().position(|row| row.contains("▂▄▆▇")).unwrap();
+    assert!(rows[curve].contains("CPU 85.0°C"));
+    assert!(rows[curve].contains("▄ 70°C ▆ 80°C"));
+    assert!(rows[curve + 1].contains("over 80°C for 0s"));
+}
+
+#[test]
 fn full_dashboard_prioritizes_hot_streak_and_restores_warm_elapsed() {
     let mut h = common::Harness::with(
         None,

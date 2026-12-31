@@ -68,6 +68,11 @@ The full dashboard shows the highest active CPU package temperature threshold
 Each timer starts at the first sample strictly above its threshold. A missing
 reading or a reading at or below the threshold resets that timer.
 
+The CPU temperature curve shows recent readings from left to right, newest
+on the right. Each column is one observed sample; missing readings are skipped.
+The scale runs from ▁ (55°C or less) to █ (90°C or more) in 5°C steps.
+Use the ▄ 70°C and ▆ 80°C markers to compare the curve with the thresholds.
+
 Interactive mode rings the terminal bell and requests a macOS notification
 once per crossing. A level rearms at 68°C, 78°C or 65% CPU, respectively.
 A jump from below 70°C to above 80°C fires both levels. `--once` and `--json`
