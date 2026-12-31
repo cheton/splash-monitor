@@ -319,7 +319,7 @@ fn render_hardware(
     let inner_width = rw - 4;
     let mut row = top + TABLE_FIRST_ROW;
     let history = &frame.state.cpu_package_history;
-    if !history.is_empty() {
+    if let Some(&(latest, _)) = history.back() {
         // Fixed 5°C steps keep the legend meaningful as the window scrolls.
         let glyph = |temp: f64| {
             let level = ((temp - 55.0) / 5.0).floor().clamp(0.0, 7.0) as usize;
@@ -333,9 +333,20 @@ fn render_hardware(
             end -= 7;
             grid.at(end + 1, row, Some(color), &marker, 6);
         }
-        let start = rx + 14;
-        let count = history.len().min(end - start);
-        for (offset, &temp) in history.iter().rev().take(count).enumerate() {
+        // Walk backwards so only samples that fit contribute to the time span.
+        let start = rx + 26;
+        let mut column = end - usize::from(frame.sample.cpu_package.is_none());
+        let mut oldest = latest;
+        let gap_limit = frame.interval.saturating_add(frame.interval / 2);
+        for &(at, temp) in history.iter().rev() {
+            if oldest.abs_diff(at) > gap_limit {
+                column -= 1;
+            }
+            if column <= start {
+                break;
+            }
+            column -= 1;
+            oldest = at;
             let color = if temp > f64::from(HOT_C) {
                 theme.critical
             } else if temp > f64::from(WARM_C) {
@@ -343,8 +354,17 @@ fn render_hardware(
             } else {
                 theme.good
             };
-            grid.repeat_at(end - 1 - offset, row, Some(color), glyph(temp), 1);
+            grid.repeat_at(column, row, Some(color), glyph(temp), 1);
         }
+        let span = latest.abs_diff(oldest);
+        let label = match span {
+            0..60 => format!("last {span}s"),
+            86_400.. => format!("last {}d", span / 86_400),
+            6_000.. => format!("last {}h{}m", span / 3600, span / 60 % 60),
+            _ if span % 60 == 0 => format!("last {}m", span / 60),
+            _ => format!("last {}m{}s", span / 60, span % 60),
+        };
+        grid.at(rx + 14, row, Some(theme.muted), &label, 11);
         row += 1;
     }
     for (alert, value, unit, color) in [

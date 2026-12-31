@@ -75,7 +75,8 @@ pub struct DashboardState {
     /// Rendered in-session history. Values are observed samples only.
     pub gpu_history: VecDeque<f64>,
     pub cpu_history: VecDeque<f64>,
-    pub cpu_package_history: VecDeque<f64>,
+    /// Observed (epoch seconds, °C) pairs; gaps are inferred from sample times.
+    pub cpu_package_history: VecDeque<(i64, f64)>,
     pub swap_history: VecDeque<f64>,
     pub compressed_history: VecDeque<f64>,
     pub cache_read_history: VecDeque<f64>,
@@ -379,7 +380,7 @@ impl DashboardState {
             push(&mut self.cpu_history, percent * 100.0, HISTORY_CAP);
         }
         if let Some(celsius) = sample.cpu_package {
-            push(&mut self.cpu_package_history, celsius, HISTORY_CAP);
+            push(&mut self.cpu_package_history, (now, celsius), HISTORY_CAP);
         }
         if let Some(bytes) = sample.swap_used_bytes {
             push(
@@ -439,7 +440,7 @@ impl DashboardState {
     }
 }
 
-fn push(history: &mut VecDeque<f64>, value: f64, cap: usize) {
+fn push<T>(history: &mut VecDeque<T>, value: T, cap: usize) {
     history.push_back(value);
     while history.len() > cap {
         history.pop_front();
@@ -465,7 +466,7 @@ mod tests {
             .cpu_package_history
             .iter()
             .copied()
-            .eq((1..=HISTORY_CAP).map(|i| 60.0 + i as f64 / 10.0)));
+            .eq((1..=HISTORY_CAP).map(|i| (i as i64, 60.0 + i as f64 / 10.0))));
     }
 
     #[test]

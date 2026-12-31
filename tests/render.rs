@@ -53,6 +53,38 @@ fn package_curve_uses_the_same_scale_as_both_markers() {
 }
 
 #[test]
+fn package_curve_breaks_across_missing_readings_and_times_visible_samples() {
+    let mut h = common::Harness::offline();
+    for (seconds, temp) in [
+        (0, Some(60.0)),
+        (7, Some(65.0)),
+        (12, None),
+        (17, Some(70.0)),
+        (60, Some(80.0)),
+    ] {
+        h.sample.cpu_package = temp;
+        h.state
+            .update_frame(&h.view, &h.sample, common::NOW + seconds);
+    }
+    let screen = h.render(100, 30, false);
+    assert!(screen.contains("▂▃ ▄ ▆"));
+    assert!(screen.contains("last 1m"));
+
+    // Once the old gaps scroll off the left edge, only visible times count.
+    for i in 1..=30 {
+        h.state
+            .update_frame(&h.view, &h.sample, common::NOW + 60 + i * 5);
+    }
+    let rows = h.visible_rows(100, 30);
+    let curve = rows
+        .iter()
+        .find(|row| row.contains("CPU 80.0°C") && row.contains("last "))
+        .unwrap();
+    let visible = curve.split("▄ 70°C").next().unwrap().matches('▆').count();
+    assert!(curve.contains(&format!("last {}s", (visible - 1) * 5)));
+}
+
+#[test]
 fn full_dashboard_prioritizes_hot_streak_and_restores_warm_elapsed() {
     let mut h = common::Harness::with(
         None,

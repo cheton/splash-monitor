@@ -69,7 +69,9 @@ Each timer starts at the first sample strictly above its threshold. A missing
 reading or a reading at or below the threshold resets that timer.
 
 The CPU temperature curve shows recent readings from left to right, newest
-on the right. Each column is one observed sample; missing readings are skipped.
+on the right. The `last` label measures the time from the first visible
+reading to the last. A blank column separates readings more than 1.5 refresh
+intervals apart. It marks a gap, not its duration.
 The scale runs from ▁ (55°C or less) to █ (90°C or more) in 5°C steps.
 Use the ▄ 70°C and ▆ 80°C markers to compare the curve with the thresholds.
 
