@@ -537,7 +537,13 @@ fn draw_footer(
             scope_width,
         ),
     };
-    grid.at(rx + 2, footer_row, Some(theme.muted), &footer_text, scope_width);
+    grid.at(
+        rx + 2,
+        footer_row,
+        Some(theme.muted),
+        &footer_text,
+        scope_width,
+    );
     grid.at(
         right_at(&load_text),
         footer_row,
