@@ -14,8 +14,8 @@ pub const SWAP_HISTORY_CAP: usize = 80;
 const MIB: f64 = 1048576.0;
 
 const CPU_PERCENT: u8 = 70;
-pub(crate) const WARM_C: u8 = 70;
-pub(crate) const HOT_C: u8 = 80;
+pub(crate) const OVERHEAT_C: u8 = 80;
+pub(crate) const THROTTLE_C: u8 = 90;
 
 #[derive(Default)]
 struct Threshold {
@@ -69,8 +69,8 @@ pub(crate) struct Alert {
 #[derive(Default)]
 pub struct DashboardState {
     sampled_at: i64,
-    warm: Threshold,
-    hot: Threshold,
+    overheat: Threshold,
+    throttle: Threshold,
     busy: Threshold,
     /// Rendered in-session history. Values are observed samples only.
     pub gpu_history: VecDeque<f64>,
@@ -124,25 +124,25 @@ pub struct FrameRates {
 }
 
 impl DashboardState {
-    /// Newly crossed levels for this frame, including both levels on a jump above 80°C.
+    /// Newly crossed levels for this frame, including both levels on a jump above 90°C.
     pub fn notifications(&self, sample: &SystemSample) -> impl Iterator<Item = Notification> {
         let temp = "cpu_package_celsius";
         [
             (
-                self.warm.fired,
+                self.overheat.fired,
                 "warning",
                 temp,
                 sample.cpu_package,
-                f64::from(WARM_C),
-                "Warning: CPU temperature over 70°C",
+                f64::from(OVERHEAT_C),
+                "Warning: CPU temperature over 80°C",
             ),
             (
-                self.hot.fired,
+                self.throttle.fired,
                 "critical",
                 temp,
                 sample.cpu_package,
-                f64::from(HOT_C),
-                "Critical: CPU temperature over 80°C",
+                f64::from(THROTTLE_C),
+                "Critical: CPU temperature over 90°C",
             ),
             (
                 self.busy.fired,
@@ -168,9 +168,9 @@ impl DashboardState {
     }
 
     pub(crate) fn temperature_alert(&self) -> Option<Alert> {
-        self.hot
-            .active(HOT_C, self.sampled_at)
-            .or_else(|| self.warm.active(WARM_C, self.sampled_at))
+        self.throttle
+            .active(THROTTLE_C, self.sampled_at)
+            .or_else(|| self.overheat.active(OVERHEAT_C, self.sampled_at))
     }
 
     pub(crate) fn cpu_alert(&self) -> Option<Alert> {
@@ -342,8 +342,8 @@ impl DashboardState {
         let output = self.update_inference(view, now);
 
         self.sampled_at = now;
-        self.warm.update(sample.cpu_package, WARM_C, 2, now);
-        self.hot.update(sample.cpu_package, HOT_C, 2, now);
+        self.overheat.update(sample.cpu_package, OVERHEAT_C, 2, now);
+        self.throttle.update(sample.cpu_package, THROTTLE_C, 2, now);
         self.busy.update(
             sample.cpu_active_ratio.map(|ratio| ratio * 100.0),
             CPU_PERCENT,
@@ -452,7 +452,7 @@ mod tests {
         let mut state = DashboardState::default();
         let view = crate::status::parse_status(None);
         let sample = SystemSample {
-            cpu_package: Some(82.3),
+            cpu_package: Some(92.3),
             cpu_active_ratio: Some(0.85),
             ..Default::default()
         };
@@ -460,10 +460,17 @@ mod tests {
         let events: Vec<_> = state.notifications(&sample).collect();
         assert_eq!(events.len(), 3);
         assert_eq!(
+            serde_json::to_value(&events[0]).unwrap(),
+            serde_json::json!({
+                "metric": "cpu_package_celsius", "level": "warning",
+                "threshold": 80.0, "value": 92.3, "over_for_seconds": 0
+            })
+        );
+        assert_eq!(
             serde_json::to_value(&events[1]).unwrap(),
             serde_json::json!({
                 "metric": "cpu_package_celsius", "level": "critical",
-                "threshold": 80.0, "value": 82.3, "over_for_seconds": 0
+                "threshold": 90.0, "value": 92.3, "over_for_seconds": 0
             })
         );
         assert_eq!(events[2].threshold, 0.7);
@@ -477,21 +484,21 @@ mod tests {
         let mut state = DashboardState::default();
         let view = crate::status::parse_status(None);
         for (now, cpu_package, expected) in [
-            (0, Some(70.0), None),
-            (1, Some(70.1), Some((70, 0, true))),
-            (5, Some(80.0), Some((70, 4, false))),
-            (6, Some(80.1), Some((80, 0, true))),
-            (9, Some(82.3), Some((80, 3, false))),
-            (10, Some(80.0), Some((70, 9, false))),
-            (11, Some(81.0), Some((80, 0, false))),
+            (0, Some(80.0), None),
+            (1, Some(80.1), Some((80, 0, true))),
+            (5, Some(90.0), Some((80, 4, false))),
+            (6, Some(90.1), Some((90, 0, true))),
+            (9, Some(92.3), Some((90, 3, false))),
+            (10, Some(90.0), Some((80, 9, false))),
+            (11, Some(91.0), Some((90, 0, false))),
             (12, None, None),
-            (13, Some(81.0), Some((80, 0, false))),
-            (14, Some(78.0), Some((70, 1, false))),
-            (15, Some(81.0), Some((80, 0, true))),
-            (16, Some(70.0), None),
-            (17, Some(71.0), Some((70, 0, false))),
-            (18, Some(68.0), None),
-            (19, Some(71.0), Some((70, 0, true))),
+            (13, Some(91.0), Some((90, 0, false))),
+            (14, Some(88.0), Some((80, 1, false))),
+            (15, Some(91.0), Some((90, 0, true))),
+            (16, Some(80.0), None),
+            (17, Some(81.0), Some((80, 0, false))),
+            (18, Some(78.0), None),
+            (19, Some(81.0), Some((80, 0, true))),
         ] {
             let sample = SystemSample {
                 cpu_package,

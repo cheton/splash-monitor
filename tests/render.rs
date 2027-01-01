@@ -40,20 +40,20 @@ const LOCAL_MEMORY: &str = "[LOCAL] MEMORY";
 #[test]
 fn package_curve_uses_the_same_scale_as_both_markers() {
     let mut h = common::Harness::offline();
-    for (i, temp) in [60.0, 70.0, 80.0, 85.0].into_iter().enumerate() {
+    for (i, temp) in [65.0, 70.0, 80.0, 85.0, 91.0].into_iter().enumerate() {
         h.sample.cpu_package = Some(temp);
         h.state
             .update_frame(&h.view, &h.sample, common::NOW + i as i64);
     }
     let rows = h.visible_rows(100, 30);
-    let curve = rows.iter().position(|row| row.contains("▂▄▆▇")).unwrap();
-    assert!(rows[curve].contains("CPU 85.0°C"));
-    assert!(rows[curve].contains("▄ 70°C ▆ 80°C"));
-    assert!(rows[curve + 1].contains("over 80°C for 0s"));
+    let curve = rows.iter().position(|row| row.contains("▁▂▄▅▆")).unwrap();
+    assert!(rows[curve].contains("CPU 91.0°C"));
+    assert!(rows[curve].contains("▄ 80°C ▆ 90°C"));
+    assert!(rows[curve + 1].contains("over 90°C for 0s"));
 }
 
 #[test]
-fn local_page_at_80x20_keeps_hot_streak_visible() {
+fn local_page_at_80x20_keeps_warning_streak_visible() {
     // 80x20 gives the Local hardware panel height 7: history at top+4,
     // streak at top+5, footer would land on top+5. Streak must survive.
     let h = common::Harness::with(
@@ -74,19 +74,19 @@ fn local_page_at_80x20_keeps_hot_streak_visible() {
 
 #[test]
 fn local_page_at_80x20_keeps_both_alerts_above_bottom_border() {
-    // Fixture data with cpu_package > 80C, cpu usage > 70%, and nonempty
+    // Fixture data with cpu_package > 90C, cpu usage > 70%, and nonempty
     // cpu_sensors. At 80x20 the hardware panel is height 7 (top=4, bottom
     // border row 10), so history + both alerts + summary cannot all fit;
     // alerts outrank history/summary and must stay strictly above the border.
     let hot = FIXTURE_SAMPLE
-        .replace("\"cpu_package\": 79.0", "\"cpu_package\": 82.3")
+        .replace("\"cpu_package\": 79.0", "\"cpu_package\": 92.3")
         .replace("\"cpu_active_ratio\": 0.148", "\"cpu_active_ratio\": 0.85");
     assert_ne!(hot, FIXTURE_SAMPLE);
     let h = common::Harness::from_fixture(None, &hot);
     let screen = render::render_page(&h.frame(true), false, &Theme::dark(), 80, 20, 2);
     let rows = common::grid_rows(&screen, 80, 20);
     assert!(
-        rows.iter().any(|row| row.contains("over 80°C for 0s")),
+        rows.iter().any(|row| row.contains("over 90°C for 0s")),
         "temperature streak missing at 80x20:\n{}",
         rows.join("\n")
     );
@@ -114,7 +114,7 @@ fn local_page_at_80x20_keeps_both_alerts_above_bottom_border() {
     assert!(
         !rows[9..]
             .iter()
-            .any(|row| row.contains("over 80°C") || row.contains("over 70%")),
+            .any(|row| row.contains("over 90°C") || row.contains("over 70%")),
         "hardware alert spilled into following panel:\n{}",
         rows.join("\n")
     );
@@ -135,7 +135,7 @@ fn package_curve_breaks_across_missing_readings_and_times_visible_samples() {
             .update_frame(&h.view, &h.sample, common::NOW + seconds);
     }
     let screen = h.render(100, 30, false);
-    assert!(screen.contains("▂▃ ▄ ▆"));
+    assert!(screen.contains("▁▁ ▂ ▄"));
     assert!(screen.contains("last 1m"));
 
     // Once the old gaps scroll off the left edge, only visible times count.
@@ -148,12 +148,12 @@ fn package_curve_breaks_across_missing_readings_and_times_visible_samples() {
         .iter()
         .find(|row| row.contains("CPU 80.0°C") && row.contains("last "))
         .unwrap();
-    let visible = curve.split("▄ 70°C").next().unwrap().matches('▆').count();
+    let visible = curve.split("▄ 80°C").next().unwrap().matches('▄').count();
     assert!(curve.contains(&format!("last {}s", (visible - 1) * 5)));
 }
 
 #[test]
-fn full_dashboard_prioritizes_hot_streak_and_restores_warm_elapsed() {
+fn full_dashboard_prioritizes_throttle_streak_and_restores_warning_elapsed() {
     let mut h = common::Harness::with(
         None,
         SystemSample {
@@ -161,20 +161,20 @@ fn full_dashboard_prioritizes_hot_streak_and_restores_warm_elapsed() {
             ..Default::default()
         },
     );
-    h.sample.cpu_package = Some(82.3);
+    h.sample.cpu_package = Some(92.3);
     h.state.update_frame(&h.view, &h.sample, common::NOW + 10);
     h.sample.cpu_active_ratio = Some(0.75);
     h.state.update_frame(&h.view, &h.sample, common::NOW + 200);
     let screen = h.render(100, 30, false);
-    assert!(screen.contains("CPU 82.3°C - over 80°C for 3m 10s"));
-    assert!(!screen.contains("over 70°C"));
+    assert!(screen.contains("CPU 92.3°C - over 90°C for 3m 10s"));
+    assert!(!screen.contains("over 80°C"));
     assert!(screen.contains("! CPU 75.0% - over 70% for 0s"));
 
-    h.sample.cpu_package = Some(80.0);
+    h.sample.cpu_package = Some(81.0);
     h.state.update_frame(&h.view, &h.sample, common::NOW + 201);
     let screen = h.render(100, 30, false);
-    assert!(screen.contains("CPU 80.0°C - over 70°C for 3m 21s"));
-    assert!(!screen.contains("over 80°C"));
+    assert!(screen.contains("CPU 81.0°C - over 80°C for 3m 11s"));
+    assert!(!screen.contains("over 90°C"));
 }
 const DISK_IO: &str = "[LOCAL] DISK I/O";
 const MEMORY: &str = "[SPLASH] MEMORY / CONFIG";
