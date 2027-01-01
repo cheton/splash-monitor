@@ -4,7 +4,7 @@
 use crate::render::{
     bar_graph, dot_graph, draw_box, gradient_meter, plot_history, sparkline, Frame, Grid,
 };
-use crate::state::{HOT_C, WARM_C};
+use crate::state::{OVERHEAT_C, THROTTLE_C};
 use crate::status::num_gib;
 use crate::theme::{Color, Theme};
 
@@ -343,13 +343,13 @@ pub(super) fn render_hardware(
         if let Some(&(latest, _)) = history.back() {
             // Fixed 5°C steps keep the legend meaningful as the window scrolls.
             let glyph = |temp: f64| {
-                let level = ((temp - 55.0) / 5.0).floor().clamp(0.0, 7.0) as usize;
+                let level = ((temp - 65.0) / 5.0).floor().clamp(0.0, 7.0) as usize;
                 super::SPARKLINE_GLYPHS[level]
             };
             let label = format!("CPU {}°C", frame.cpu_temp_text());
             grid.at(rx + 2, row, Some(theme.text), &label, 11);
             let mut end = rx + 2 + inner_width;
-            for (limit, color) in [(HOT_C, theme.critical), (WARM_C, theme.hot)] {
+            for (limit, color) in [(THROTTLE_C, theme.critical), (OVERHEAT_C, theme.hot)] {
                 let marker = format!("{} {limit}°C", glyph(f64::from(limit)));
                 end -= 7;
                 grid.at(end + 1, row, Some(color), &marker, 6);
@@ -368,9 +368,9 @@ pub(super) fn render_hardware(
                 }
                 column -= 1;
                 oldest = at;
-                let color = if temp > f64::from(HOT_C) {
+                let color = if temp > f64::from(THROTTLE_C) {
                     theme.critical
-                } else if temp > f64::from(WARM_C) {
+                } else if temp > f64::from(OVERHEAT_C) {
                     theme.hot
                 } else {
                     theme.good

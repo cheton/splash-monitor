@@ -11,7 +11,7 @@
   <img src="https://img.shields.io/badge/License-Apache_2.0-blue" alt="License: Apache-2.0">
 </p>
 
-[Full dashboard screenshot with CPU temperature history and 70°C / 80°C markers](docs/screenshots/full-dashboard.png)
+[Previous-version full dashboard screenshot with CPU temperature history and 70°C / 80°C markers](docs/screenshots/full-dashboard.png)
 
 ## What you see
 
@@ -80,21 +80,27 @@ The machine that runs the binary needs no Rust toolchain.
 ### Temperature and CPU alerts
 
 The full dashboard shows the highest active CPU package temperature threshold
-(70°C warning, 80°C critical) and a separate aggregate CPU warning above 70%.
-Each timer starts at the first sample strictly above its threshold. A missing
-reading or a reading at or below the threshold resets that timer.
+(80°C warning, 90°C critical) and a separate aggregate CPU warning above 70%.
+Boundaries are strict: exactly 80.0°C raises no temperature alert and exactly
+90.0°C raises only the warning. Each timer starts at the first sample strictly
+above its threshold. A missing reading or a reading at or below the threshold
+resets that timer.
 
 The CPU temperature curve shows recent readings from left to right, newest
 on the right. The `last` label measures the time from the first visible
 reading to the last. A blank column separates readings more than 1.5 refresh
 intervals apart. It marks a gap, not its duration.
-The scale runs from ▁ (55°C or less) to █ (90°C or more) in 5°C steps.
-Use the ▄ 70°C and ▆ 80°C markers to compare the curve with the thresholds.
+The scale runs from ▁ (65°C or less) to █ (100°C or more) in 5°C steps.
+Use the ▄ 80°C and ▆ 90°C markers to compare the curve with the thresholds.
 
 Interactive mode rings the terminal bell and requests a macOS notification
-once per crossing. A level rearms at 68°C, 78°C or 65% CPU, respectively.
-A jump from below 70°C to above 80°C fires both levels. `--once` and `--json`
+once per crossing. A level rearms at 78°C, 88°C or 65% CPU, respectively.
+A jump from below 80°C to above 90°C fires both levels. `--once` and `--json`
 do not send alerts.
+
+Sustained temperatures of 60–80°C are normal for Apple Silicon under load;
+the 80°C / 90°C thresholds above are this app's alert policy, not Apple's
+`ThermalState` classification.
 
 **Phone alerts without running a server:** Install the ntfy app and subscribe
 to a long, random topic on `ntfy.sh`. Replace `YOUR_RANDOM_TOPIC` below with
@@ -105,22 +111,22 @@ splash-monitor --notify-url "https://ntfy.sh/YOUR_RANDOM_TOPIC?tpl=yes&m=%7B%7B.
 ```
 
 The [inline template](https://docs.ntfy.sh/publish/#inline-templating) formats
-the JSON as `critical: cpu_package_celsius 82.3 over 80`. Use the topic URL,
+the JSON as `critical: cpu_package_celsius 92.3 over 90`. Use the topic URL,
 not the ntfy root endpoint, which requires a `topic` field in the body.
 
 Other webhooks receive the same JSON by POST. Delivery is asynchronous, with
 a three-second timeout and no retries. Example payload:
 
 ```json
-{"level":"critical","metric":"cpu_package_celsius","value":82.3,"threshold":80.0,"over_for_seconds":0}
+{"level":"critical","metric":"cpu_package_celsius","value":92.3,"threshold":90.0,"over_for_seconds":0}
 ```
 
 CPU usage uses `cpu_active_ratio` and a threshold of `0.7`. For providers
 that need a different JSON schema, point `--notify-url` at a relay that maps
 the event to the provider's fields. For example:
 
-- Bark: POST `{"device_key":"YOUR_KEY","body":"CPU temperature over 80°C"}` to `https://api.day.app/push`.
-- Pushcut: POST `{"text":"CPU temperature over 80°C"}` to `https://api.pushcut.io/YOUR_SECRET/notifications/CPU`.
+- Bark: POST `{"device_key":"YOUR_KEY","body":"CPU temperature over 90°C"}` to `https://api.day.app/push`.
+- Pushcut: POST `{"text":"CPU temperature over 90°C"}` to `https://api.pushcut.io/YOUR_SECRET/notifications/CPU`.
 
 ### Environment variables
 

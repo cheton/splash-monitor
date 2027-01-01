@@ -546,7 +546,10 @@ fn export_screenshot(name: &str, frame: &ScreenFrame, cols: usize, rows: usize) 
 #[test]
 fn interactive_run_enters_the_alternate_screen_and_restores_on_quit() {
     let dir = common::TmpDir::new("pty");
-    let fixture = common::write_fixture(dir.path(), "sample.json", common::FIXTURE_SAMPLE);
+    let fixture_sample =
+        common::FIXTURE_SAMPLE.replace("\"cpu_package\": 79.0", "\"cpu_package\": 82.3");
+    assert_ne!(fixture_sample, common::FIXTURE_SAMPLE);
+    let fixture = common::write_fixture(dir.path(), "sample.json", &fixture_sample);
     let server = common::TestServer::start(common::BASE_STATUS);
     let fixture_path = fixture.to_str().expect("fixture path");
 
@@ -560,18 +563,18 @@ fn interactive_run_enters_the_alternate_screen_and_restores_on_quit() {
         &["[SPLASH] CACHE / KV SPILL", "[LOCAL] DISK I/O"],
     );
     // The streak only renders on the Local page (hardware panel), not on
-    // Overview. Fixture cpu_package is 79.0°C, so the warm streak shows.
+    // Overview. Fixture cpu_package is 82.3°C, so the warning streak shows.
     pty.send("3");
     let local = pty.frame_after(frame.end, 110, 35);
     assert_navigation(&local.screen, 2);
-    assert_contains(&local.screen, &["CPU 79.0°C - over 70°C for 0s"]);
+    assert_contains(&local.screen, &["CPU 82.3°C - over 80°C for 0s"]);
     pty.send("q");
     let status = child.wait();
     let text = pty.finish();
 
     assert_eq!(status.code(), Some(0), "exit code for stream: {text}");
     assert_eq!(text.matches('\x07').count(), 1);
-    assert!(text.contains("over 70°C for 0s"));
+    assert!(text.contains("over 80°C for 0s"));
     assert!(text.contains("\x1b[?1049h"), "alternate screen not entered");
     assert!(
         text.contains("\x1b[?1049l"),
