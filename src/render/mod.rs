@@ -6,6 +6,9 @@
 
 pub mod compact;
 pub mod full;
+mod pages;
+
+pub use pages::render_page;
 
 use std::collections::VecDeque;
 
@@ -145,7 +148,14 @@ pub fn sparkline(
         return;
     }
     if values.len() < 2 {
-        grid.at(x, y, Some(color), "Collecting history…", width);
+        let message = if width >= 19 {
+            "Collecting history…"
+        } else if width >= 7 {
+            "Pending"
+        } else {
+            ""
+        };
+        grid.at(x, y, Some(color), message, width);
         return;
     }
     let start = values.len().saturating_sub(width);

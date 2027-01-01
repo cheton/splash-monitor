@@ -79,20 +79,35 @@ impl Drop for InteractiveTerminal {
     }
 }
 
-/// Waits up to `interval` for the next key. `q`, `Q` and Ctrl-C stop the loop.
-pub fn wait_for_quit(interval: std::time::Duration) -> bool {
-    if !event::poll(interval).unwrap_or(false) {
-        return false;
+#[derive(Clone, Copy)]
+pub enum Input {
+    Tick,
+    Quit,
+    Resize,
+    Page(usize),
+    Next,
+    Previous,
+    Ignore,
+}
+
+pub fn wait_for_input(timeout: std::time::Duration) -> Input {
+    if !event::poll(timeout).unwrap_or(false) {
+        return Input::Tick;
     }
+    use crossterm::event::{KeyCode, KeyModifiers};
     match event::read() {
-        Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => {
-            use crossterm::event::KeyCode;
-            let ctrl_c = key.code == KeyCode::Char('c')
-                && key
-                    .modifiers
-                    .contains(crossterm::event::KeyModifiers::CONTROL);
-            matches!(key.code, KeyCode::Char('q') | KeyCode::Char('Q')) || ctrl_c
-        }
-        _ => false,
+        Ok(Event::Resize(..)) => Input::Resize,
+        Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => match key.code {
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Input::Quit,
+            KeyCode::Char('q' | 'Q') => Input::Quit,
+            KeyCode::Char(digit @ '1'..='3') if key.modifiers.is_empty() => {
+                Input::Page(usize::from(digit as u8 - b'1'))
+            }
+            KeyCode::BackTab => Input::Previous,
+            KeyCode::Tab if key.modifiers.contains(KeyModifiers::SHIFT) => Input::Previous,
+            KeyCode::Tab if key.modifiers.is_empty() => Input::Next,
+            _ => Input::Ignore,
+        },
+        _ => Input::Ignore,
     }
 }

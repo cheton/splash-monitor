@@ -22,6 +22,20 @@
 - macOS memory pressure, free index, compressed and wired memory, and swap usage and rates.
 - Whole-device disk I/O for the configured cache volume.
 
+## Interactive pages
+
+| Key | Page | What it shows |
+|:--|:--|:--|
+| `1` | **Overview** (default) | Model and request counts, decode trend, prefill average, latency percentiles, cache reuse, and engine memory. In gateway mode, this page reports gateway-wide requests, throughput, and memory rather than attributing totals to one model. |
+| `2` | **Engine** | Cache throughput and reuse, KV spill, context bounds, and memory settings. In gateway mode, the first reported active model and the selected cache model are identified separately. |
+| `3` | **Local** | CPU/GPU load and temperatures, macOS memory pressure and swap, and whole-device disk I/O for the Mac running the monitor. |
+
+Press `Tab` or `Shift+Tab` to cycle through the pages, or `q` to quit. Page
+switches and terminal resizes redraw the last sample without creating a new
+sample or CSV row. At `80×24`, the Local page still includes disk I/O; smaller
+terminals give priority to summary readings. `--once` keeps the original
+single-frame output, with no page navigation.
+
 ## Install
 
 ```text
@@ -131,14 +145,14 @@ oMLX starts the Splash engine with a random per-run key that it never shares,
 so a machine managed by oMLX answers `401` on `/status`. When `--gateway` (or
 `SPLASH_GATEWAY_URL`) is set and `/status` fails, the monitor instead reads
 `GET {gateway}/admin/api/stats` with `--gateway-key` / `SPLASH_GATEWAY_API_KEY`
-— the same payload oMLX's own web console renders. The header then shows
-`GATEWAY`. A key without a URL enables the fallback at the default gateway
-`http://127.0.0.1:8000`.
+— the same payload oMLX's own web console renders. The header identifies the
+`[GATEWAY]` source independently of its request status. A key without a URL
+enables the fallback at `http://127.0.0.1:8000`.
 
-The gateway counters cover throughput, request counts, cache hits, restores,
-cache disk usage and memory totals. Engine-only fields stay `--` in gateway
-mode: transferred cache bytes, KV spill, TTFT p95, decode gap p95, cache
-persistence and gate, context bounds.
+Gateway totals cover throughput, request counts, and model memory. Cache hits,
+restores, and occupancy are shown under the selected cache model, which may
+differ from the active model. The gateway does not supply transferred cache
+bytes, KV spill, TTFT p95, decode gap p95, cache write gating, or context bounds.
 
 ## Where the numbers come from
 
@@ -169,14 +183,17 @@ show `--`.
 ## Rates, zeros and waiting frames
 
 `Swap IN/OUT`, Splash cache `Read`/`Write`, local disk `Read`/`Write`, and
-decode tokens/s are differences between consecutive samples. The first frame
-has no earlier sample, so these rates show `--`. Rates appear after the next
-valid sample: 5 seconds after launch at the default interval, or 1 second after
-at `--interval 1`. History graphs show only observed samples.
+decode interval throughput (in tok/s) are differences between consecutive
+samples. Decode throughput uses the endpoint's cumulative output token
+counter, not the engine average or a single request. A missing counter is
+unavailable. The first frame has no prior sample, so interval rates are not
+available until the next valid sample. The default interval is 5 seconds, or
+1 second with `--interval 1`. History graphs show only observed samples; the
+decode graph starts over when switching between Splash and Gateway.
 
-`0.00 MiB/s` is a measured zero, not a missing value. Splash cache graphs label
-an all-zero history `Idle - no activity in observed samples`; local disk
-sparklines show the observed rate history instead.
+`0.00 MiB/s` is a measured zero, not a missing value. Sparklines show
+observed rates; the full `--once` cache panels label an all-zero history
+`Idle - no activity in observed samples`.
 
 `Swap IN/OUT` counts pages the kernel moved to or from swap between two refreshes.
 `Swap … GiB` is swap space in use right now (`sysctl vm.swapusage`). A Mac that
@@ -184,12 +201,10 @@ still holds swap from an earlier memory-pressure event but pages nothing during
 your session shows a large GiB figure together with `0.00 MiB/s`. That is the
 expected pair, not a failed probe.
 
-The full layout (100 columns by 30 rows or larger) has Splash Cache, Inference,
-and Memory/config panels on the left, and local CPU/GPU, Memory, and Disk I/O
-panels on the right. Each pair of panels in the same row has equal height. The
-top row gets two extra lines when space permits; at the minimum size it gets one
-extra line so the inference history remains visible. Smaller terminals use a
-compact layout without the Disk I/O panel.
+For `--once`, the full layout (at least 100 columns by 30 rows) has Splash
+Cache, Inference, and Memory/config panels on the left, and local CPU/GPU,
+Memory, and Disk I/O panels on the right. Smaller single-frame layouts use a
+compact view without the Disk I/O panel.
 
 `Compressed history` shows the local physical memory occupied by the compressor,
 not swap traffic or Splash memory. Older samples are on the left, newer samples
@@ -197,8 +212,8 @@ on the right; the refresh interval sets the time between samples. Its vertical
 scale adjusts to the observed range, so the bottom is not necessarily zero and
 small changes can appear large. The current value is shown above the graph.
 Wired memory is non-pageable. These local readings are not Splash memory totals.
-The compact layout retains swap-usage history and shows compressed and wired
-gauges when space permits.
+The compact `--once` layout retains swap-usage history and shows compressed
+and wired gauges when space permits.
 
 ## CPU core temperatures
 
@@ -226,7 +241,7 @@ Read and write sparklines show observed rates during this session, each scaled t
 
 ## Logging
 
-`--log FILE` writes this header once, then one row per frame:
+`--log FILE` writes this header once, then one row per sample:
 
 ```text
 timestamp,metal_current_GiB,metal_peak_GiB,metal_limit_GiB,pressure,free_percent,swap_used_GiB,swap_in_MiB_s,swap_out_MiB_s,active_requests,kv_spilled_pages,kv_spilled_GiB,weights_released
@@ -241,6 +256,9 @@ cargo test
 cargo run -- --debug-sensors
 cargo run -- --once --no-sensors
 ```
+
+See [Interactive E2E screenshots](scripts/README.md#interactive-e2e-screenshots)
+to verify the page changes and capture the actual terminal frames.
 
 ## License
 

@@ -53,6 +53,26 @@ fn package_curve_uses_the_same_scale_as_both_markers() {
 }
 
 #[test]
+fn local_page_at_80x20_keeps_hot_streak_visible() {
+    // 80x20 gives the Local hardware panel height 7: history at top+4,
+    // streak at top+5, footer would land on top+5. Streak must survive.
+    let h = common::Harness::with(
+        None,
+        SystemSample {
+            cpu_package: Some(82.3),
+            ..Default::default()
+        },
+    );
+    let screen = render::render_page(&h.frame(true), false, &Theme::dark(), 80, 20, 2);
+    let rows = common::grid_rows(&screen, 80, 20);
+    assert!(
+        rows.iter().any(|row| row.contains("over 80°C for 0s")),
+        "hot streak overwritten at 80x20:\n{}",
+        rows.join("\n")
+    );
+}
+
+#[test]
 fn package_curve_breaks_across_missing_readings_and_times_visible_samples() {
     let mut h = common::Harness::offline();
     for (seconds, temp) in [

@@ -108,9 +108,8 @@ pub struct DashboardState {
     prev_volume_at: Option<i64>,
 
     prev_metric_at: Option<i64>,
-    prev_request_id: Option<String>,
-    prev_generated: Option<u64>,
     prev_decode_total: Option<u64>,
+    prev_gateway: bool,
 }
 
 #[derive(Debug, Default)]
@@ -309,44 +308,23 @@ impl DashboardState {
         rates
     }
 
-    /// Instantaneous decode token rate. A cumulative server average is never
-    /// presented as a live rate; that value is labelled "Engine avg" instead.
+    /// Sampled endpoint-wide decode rate, never a request delta or server average.
     pub fn update_inference(&mut self, view: &SplashView, now: i64) -> Option<f64> {
-        let elapsed = self.prev_metric_at.map(|before| now - before).unwrap_or(0);
-        let mut rate = None;
-        if view.online && elapsed > 0 {
-            if let (Some(total), Some(prev_total)) =
-                (view.decode_tokens_total, self.prev_decode_total)
-            {
-                if total >= prev_total {
-                    rate = Some((total - prev_total) as f64 / elapsed as f64);
-                }
-            } else if view.decode_tokens_total.is_none()
-                && view.request_id != "--"
-                && self.prev_request_id.as_deref() == Some(view.request_id.as_str())
-            {
-                if let Some(prev_generated) = self.prev_generated {
-                    if view.generated_tokens >= prev_generated {
-                        rate =
-                            Some((view.generated_tokens - prev_generated) as f64 / elapsed as f64);
-                    }
-                }
-            } else if view.active == 0 {
-                rate = Some(0.0);
-            }
-        }
-
-        if view.online {
-            self.prev_metric_at = Some(now);
-            self.prev_request_id = Some(view.request_id.clone());
-            self.prev_generated = Some(view.generated_tokens);
-            self.prev_decode_total = view.decode_tokens_total;
-        } else {
+        if view.online && self.prev_gateway != view.gateway {
+            self.output_history.clear();
             self.prev_metric_at = None;
-            self.prev_request_id = None;
-            self.prev_generated = None;
             self.prev_decode_total = None;
+            self.prev_gateway = view.gateway;
         }
+        let total = view.decode_tokens_total.filter(|_| view.online);
+        let rate = match (total, self.prev_decode_total, self.prev_metric_at) {
+            (Some(total), Some(previous), Some(before)) if now > before && total >= previous => {
+                Some((total - previous) as f64 / (now - before) as f64)
+            }
+            _ => None,
+        };
+        self.prev_metric_at = total.map(|_| now);
+        self.prev_decode_total = total;
         rate
     }
 

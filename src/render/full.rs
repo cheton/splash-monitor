@@ -242,7 +242,7 @@ fn render_inference(
 
 // Geometry stays positional: every panel is drawn at one box with its own graph column.
 #[allow(clippy::too_many_arguments)]
-fn render_hardware(
+pub(super) fn render_hardware(
     grid: &mut Grid,
     frame: &Frame<'_>,
     theme: &Theme,
@@ -508,7 +508,25 @@ fn render_hardware(
 
     // Footer row: sensor scope on the left, load averages on the right, the
     // way btop places them. CPU package power has no macOS API, so it is not
-    // shown at all instead of filling the row with `--`.
+    // shown at all instead of filling the row with `--`. In a tight panel
+    // (e.g. height 7) the history/alert rows already occupy the footer row;
+    // `row` is the next free row, so only draw when no content reached it.
+    let footer_row = top + top_h.saturating_sub(2);
+    if top_h >= 2 && row <= footer_row {
+        draw_footer(grid, frame, theme, rx, footer_row, rw);
+    }
+}
+
+fn draw_footer(
+    grid: &mut Grid,
+    frame: &Frame<'_>,
+    theme: &Theme,
+    rx: usize,
+    footer_row: usize,
+    rw: usize,
+) {
+    let inner_width = rw.saturating_sub(4);
+    let right_at = |text: &str| rx + rw - 1 - text.chars().count();
     let load_text = frame.load_avg_text();
     let scope_width = inner_width.saturating_sub(load_text.chars().count() + 1);
     let footer_text = match frame.sensor_hint() {
@@ -519,16 +537,10 @@ fn render_hardware(
             scope_width,
         ),
     };
-    grid.at(
-        rx + 2,
-        top + top_h - 2,
-        Some(theme.muted),
-        &footer_text,
-        scope_width,
-    );
+    grid.at(rx + 2, footer_row, Some(theme.muted), &footer_text, scope_width);
     grid.at(
         right_at(&load_text),
-        top + top_h - 2,
+        footer_row,
         Some(theme.muted),
         &load_text,
         load_text.chars().count(),
@@ -851,7 +863,7 @@ fn render_memory_config(
     );
 }
 
-fn render_local_memory(
+pub(super) fn render_local_memory(
     grid: &mut Grid,
     frame: &Frame<'_>,
     theme: &Theme,
@@ -872,17 +884,15 @@ fn render_local_memory(
         ),
         w - 4,
     );
-    grid.at(
-        x + 2,
-        y + 2,
-        Some(theme.muted),
-        &format!(
-            "Compressed {} GiB | Wired {} GiB",
-            frame.compressed_gib(),
-            frame.wired_gib()
-        ),
-        w - 4,
-    );
+    let compressed = frame.compressed_gib();
+    let wired = frame.wired_gib();
+    let memory = format!("Compressed {compressed} GiB | Wired {wired} GiB");
+    let memory = if memory.len() <= w - 4 {
+        memory
+    } else {
+        format!("Comp {compressed} | Wired {wired} GiB")
+    };
+    grid.at(x + 2, y + 2, Some(theme.muted), &memory, w - 4);
     grid.at(
         x + 2,
         y + 3,
@@ -938,7 +948,14 @@ fn render_local_memory(
     }
 }
 
-fn render_disk_io(grid: &mut Grid, frame: &Frame<'_>, theme: &Theme, x: usize, y: usize, w: usize) {
+pub(super) fn render_disk_io(
+    grid: &mut Grid,
+    frame: &Frame<'_>,
+    theme: &Theme,
+    x: usize,
+    y: usize,
+    w: usize,
+) {
     draw_box(grid, theme, x, y, w, 6, "[LOCAL] DISK I/O");
     if let Some(volume) = &frame.sample.volume {
         grid.at(

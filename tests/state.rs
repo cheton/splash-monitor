@@ -396,6 +396,45 @@ fn decode_rate_uses_counter_delta_not_the_server_average() {
 }
 
 #[test]
+fn decode_history_does_not_mix_splash_and_gateway_counters() {
+    use splash_monitor::status::parse_gateway_stats;
+
+    let direct = parse_status(Some(BASE_STATUS));
+    let mut state = DashboardState::default();
+    let sample = SystemSample::default();
+    state.update_frame(&direct, &sample, NOW);
+    state.update_frame(&direct, &sample, NOW + 1);
+    assert_eq!(state.output_history.front(), Some(&0.0));
+
+    let gateway = parse_gateway_stats(Some(r#"{"total_completion_tokens":1000000}"#));
+    let first = state.update_frame(&gateway, &sample, NOW + 2);
+    assert_eq!(first.output_tok, None);
+    assert!(state.output_history.is_empty());
+    let gateway = parse_gateway_stats(Some(r#"{"total_completion_tokens":1000100}"#));
+    let second = state.update_frame(&gateway, &sample, NOW + 3);
+    assert_eq!(second.output_tok, Some(100.0));
+}
+
+#[test]
+fn missing_endpoint_counter_is_not_a_single_request_rate_or_idle_zero() {
+    let sample = SystemSample::default();
+    let mut state = DashboardState::default();
+    for (step, body) in [
+        r#"{"active_requests":[{"id":"r1","generated_tokens":10}]}"#,
+        r#"{"active_requests":[{"id":"r1","generated_tokens":30}]}"#,
+        r#"{"active_requests":[]}"#,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let view = parse_status(Some(body));
+        let rate = state.update_frame(&view, &sample, NOW + step as i64);
+        assert_eq!(rate.output_tok, None);
+    }
+    assert!(state.output_history.is_empty());
+}
+
+#[test]
 fn histories_stop_at_their_caps() {
     let view = parse_status(Some(BASE_STATUS));
     let mut sample = common::sample_fixture();
