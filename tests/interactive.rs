@@ -390,10 +390,10 @@ fn panel(screen: &str, title: &str) -> String {
     let bottom = (top + 1..rows.len())
         .find(|row| rows[*row].get(left) == Some(&'└'))
         .unwrap_or_else(|| panic!("missing bottom border for {title:?}:\n{screen}"));
-    for row in top + 1..bottom {
-        assert_eq!(rows[row].get(left), Some(&'│'), "left border: {screen}");
+    for row in &rows[top + 1..bottom] {
+        assert_eq!(row.get(left), Some(&'│'), "left border: {screen}");
         assert_eq!(
-            rows[row].get(left + width - 1),
+            row.get(left + width - 1),
             Some(&'│'),
             "right border: {screen}"
         );
