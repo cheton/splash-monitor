@@ -53,6 +53,74 @@ fn package_curve_uses_the_same_scale_as_both_markers() {
 }
 
 #[test]
+fn local_page_at_80x20_keeps_hot_streak_visible() {
+    // 80x20 gives the Local hardware panel height 7: history at top+4,
+    // streak at top+5, footer would land on top+5. Streak must survive.
+    let h = common::Harness::with(
+        None,
+        SystemSample {
+            cpu_package: Some(82.3),
+            ..Default::default()
+        },
+    );
+    let screen = render::render_page(&h.frame(true), false, &Theme::dark(), 80, 20, 2);
+    let rows = common::grid_rows(&screen, 80, 20);
+    assert!(
+        rows.iter().any(|row| row.contains("over 80°C for 0s")),
+        "hot streak overwritten at 80x20:\n{}",
+        rows.join("\n")
+    );
+}
+
+#[test]
+fn local_page_at_80x20_keeps_both_alerts_above_bottom_border() {
+    // Fixture data with cpu_package > 80C, cpu usage > 70%, and nonempty
+    // cpu_sensors. At 80x20 the hardware panel is height 7 (top=4, bottom
+    // border row 10), so history + both alerts + summary cannot all fit;
+    // alerts outrank history/summary and must stay strictly above the border.
+    let hot = FIXTURE_SAMPLE
+        .replace("\"cpu_package\": 79.0", "\"cpu_package\": 82.3")
+        .replace("\"cpu_active_ratio\": 0.148", "\"cpu_active_ratio\": 0.85");
+    assert_ne!(hot, FIXTURE_SAMPLE);
+    let h = common::Harness::from_fixture(None, &hot);
+    let screen = render::render_page(&h.frame(true), false, &Theme::dark(), 80, 20, 2);
+    let rows = common::grid_rows(&screen, 80, 20);
+    assert!(
+        rows.iter().any(|row| row.contains("over 80°C for 0s")),
+        "temperature streak missing at 80x20:\n{}",
+        rows.join("\n")
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row.contains("CPU 85.0% - over 70% for 0s")),
+        "CPU alert missing at 80x20:\n{}",
+        rows.join("\n")
+    );
+    // Hardware panel spans columns 2..=78 (w=78 at x=2), bottom border
+    // row 9 (index 8): border chars only, no alert/summary/footer text.
+    let border = &rows[8];
+    assert!(
+        border.contains('└') && border.contains('┘'),
+        "bottom border overwritten at 80x20:\n{}",
+        rows.join("\n")
+    );
+    assert!(
+        !border.contains("over ") && !border.contains("CPU ") && !border.contains("System-wide"),
+        "content written on bottom border row:\n{}",
+        rows.join("\n")
+    );
+    // Nothing spills into the following panel: rows below the hardware
+    // panel (memory/disk at 80x20) must not carry hardware alert text.
+    assert!(
+        !rows[9..]
+            .iter()
+            .any(|row| row.contains("over 80°C") || row.contains("over 70%")),
+        "hardware alert spilled into following panel:\n{}",
+        rows.join("\n")
+    );
+}
+
+#[test]
 fn package_curve_breaks_across_missing_readings_and_times_visible_samples() {
     let mut h = common::Harness::offline();
     for (seconds, temp) in [

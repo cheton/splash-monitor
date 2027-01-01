@@ -242,7 +242,7 @@ fn render_inference(
 
 // Geometry stays positional: every panel is drawn at one box with its own graph column.
 #[allow(clippy::too_many_arguments)]
-fn render_hardware(
+pub(super) fn render_hardware(
     grid: &mut Grid,
     frame: &Frame<'_>,
     theme: &Theme,
@@ -318,56 +318,11 @@ fn render_hardware(
 
     let inner_width = rw - 4;
     let mut row = top + TABLE_FIRST_ROW;
-    let history = &frame.state.cpu_package_history;
-    if let Some(&(latest, _)) = history.back() {
-        // Fixed 5°C steps keep the legend meaningful as the window scrolls.
-        let glyph = |temp: f64| {
-            let level = ((temp - 55.0) / 5.0).floor().clamp(0.0, 7.0) as usize;
-            super::SPARKLINE_GLYPHS[level]
-        };
-        let label = format!("CPU {}°C", frame.cpu_temp_text());
-        grid.at(rx + 2, row, Some(theme.text), &label, 11);
-        let mut end = rx + 2 + inner_width;
-        for (limit, color) in [(HOT_C, theme.critical), (WARM_C, theme.hot)] {
-            let marker = format!("{} {limit}°C", glyph(f64::from(limit)));
-            end -= 7;
-            grid.at(end + 1, row, Some(color), &marker, 6);
-        }
-        // Walk backwards so only samples that fit contribute to the time span.
-        let start = rx + 26;
-        let mut column = end - usize::from(frame.sample.cpu_package.is_none());
-        let mut oldest = latest;
-        let gap_limit = frame.interval.saturating_add(frame.interval / 2);
-        for &(at, temp) in history.iter().rev() {
-            if oldest.abs_diff(at) > gap_limit {
-                column -= 1;
-            }
-            if column <= start {
-                break;
-            }
-            column -= 1;
-            oldest = at;
-            let color = if temp > f64::from(HOT_C) {
-                theme.critical
-            } else if temp > f64::from(WARM_C) {
-                theme.hot
-            } else {
-                theme.good
-            };
-            grid.repeat_at(column, row, Some(color), glyph(temp), 1);
-        }
-        let span = latest.abs_diff(oldest);
-        let label = match span {
-            0..60 => format!("last {span}s"),
-            86_400.. => format!("last {}d", span / 86_400),
-            6_000.. => format!("last {}h{}m", span / 3600, span / 60 % 60),
-            _ if span % 60 == 0 => format!("last {}m", span / 60),
-            _ => format!("last {}m{}s", span / 60, span % 60),
-        };
-        grid.at(rx + 14, row, Some(theme.muted), &label, 11);
-        row += 1;
-    }
-    for (alert, value, unit, color) in [
+    // First interior row below the box: content must stay strictly above it.
+    let last_content_row = top + top_h.saturating_sub(1);
+    // Alerts outrank the history sparkline: at height 7 only two rows fit
+    // below the header, so the history yields when both alerts are present.
+    let alerts: Vec<(crate::state::Alert, f64, &str, Color)> = [
         (
             frame.state.temperature_alert(),
             frame.sample.cpu_package,
@@ -375,22 +330,82 @@ fn render_hardware(
             theme.critical,
         ),
         (frame.state.cpu_alert(), frame.hw_cpu(), "%", theme.hot),
-    ] {
-        if let (Some(alert), Some(value)) = (alert, value) {
-            let seconds = alert.seconds;
-            let elapsed = if seconds >= 60 {
-                format!("{}m {}s", seconds / 60, seconds % 60)
-            } else {
-                format!("{seconds}s")
+    ]
+    .into_iter()
+    .filter_map(|(alert, value, unit, color)| {
+        alert
+            .zip(value)
+            .map(|(alert, value)| (alert, value, unit, color))
+    })
+    .collect();
+    let history = &frame.state.cpu_package_history;
+    if row + alerts.len() < last_content_row {
+        if let Some(&(latest, _)) = history.back() {
+            // Fixed 5°C steps keep the legend meaningful as the window scrolls.
+            let glyph = |temp: f64| {
+                let level = ((temp - 55.0) / 5.0).floor().clamp(0.0, 7.0) as usize;
+                super::SPARKLINE_GLYPHS[level]
             };
-            let marker = if alert.fired { "! " } else { "  " };
-            let text = format!(
-                "{marker}CPU {value:.1}{unit} - over {}{unit} for {elapsed}",
-                alert.limit
-            );
-            grid.at(rx + 2, row, Some(color), &text, inner_width);
+            let label = format!("CPU {}°C", frame.cpu_temp_text());
+            grid.at(rx + 2, row, Some(theme.text), &label, 11);
+            let mut end = rx + 2 + inner_width;
+            for (limit, color) in [(HOT_C, theme.critical), (WARM_C, theme.hot)] {
+                let marker = format!("{} {limit}°C", glyph(f64::from(limit)));
+                end -= 7;
+                grid.at(end + 1, row, Some(color), &marker, 6);
+            }
+            // Walk backwards so only samples that fit contribute to the time span.
+            let start = rx + 26;
+            let mut column = end - usize::from(frame.sample.cpu_package.is_none());
+            let mut oldest = latest;
+            let gap_limit = frame.interval.saturating_add(frame.interval / 2);
+            for &(at, temp) in history.iter().rev() {
+                if oldest.abs_diff(at) > gap_limit {
+                    column -= 1;
+                }
+                if column <= start {
+                    break;
+                }
+                column -= 1;
+                oldest = at;
+                let color = if temp > f64::from(HOT_C) {
+                    theme.critical
+                } else if temp > f64::from(WARM_C) {
+                    theme.hot
+                } else {
+                    theme.good
+                };
+                grid.repeat_at(column, row, Some(color), glyph(temp), 1);
+            }
+            let span = latest.abs_diff(oldest);
+            let label = match span {
+                0..60 => format!("last {span}s"),
+                86_400.. => format!("last {}d", span / 86_400),
+                6_000.. => format!("last {}h{}m", span / 3600, span / 60 % 60),
+                _ if span % 60 == 0 => format!("last {}m", span / 60),
+                _ => format!("last {}m{}s", span / 60, span % 60),
+            };
+            grid.at(rx + 14, row, Some(theme.muted), &label, 11);
             row += 1;
         }
+    }
+    for (alert, value, unit, color) in alerts {
+        if row >= last_content_row {
+            break;
+        }
+        let seconds = alert.seconds;
+        let elapsed = if seconds >= 60 {
+            format!("{}m {}s", seconds / 60, seconds % 60)
+        } else {
+            format!("{seconds}s")
+        };
+        let marker = if alert.fired { "! " } else { "  " };
+        let text = format!(
+            "{marker}CPU {value:.1}{unit} - over {}{unit} for {elapsed}",
+            alert.limit
+        );
+        grid.at(rx + 2, row, Some(color), &text, inner_width);
+        row += 1;
     }
     let extra_rows = row - (top + TABLE_FIRST_ROW);
     match plan_table(frame, inner_width, top_h - extra_rows) {
@@ -419,7 +434,7 @@ fn render_hardware(
             for index in 0..core_count {
                 let column = index / rows;
                 let slot = index % rows;
-                if column >= columns {
+                if column >= columns || row + slot >= last_content_row {
                     break;
                 }
                 draw_core_cell(
@@ -442,11 +457,13 @@ fn render_hardware(
             } else {
                 CAVEAT_SHORT
             };
-            grid.at(rx + 2, row, Some(theme.muted), caveat, inner_width);
-            row += 1;
+            if row < last_content_row {
+                grid.at(rx + 2, row, Some(theme.muted), caveat, inner_width);
+                row += 1;
+            }
         }
         TablePlan::Summary => {
-            if !frame.sample.cpu_sensors.is_empty() {
+            if row < last_content_row && !frame.sample.cpu_sensors.is_empty() {
                 grid.at(
                     rx + 2,
                     row,
@@ -466,7 +483,11 @@ fn render_hardware(
     let plot_height = last_plot_row.saturating_sub(plot_top) + 1;
     let gpu_available = frame.hw_gpu().is_some();
     let cpu_available = frame.hw_cpu().is_some();
-    if plot_height >= 1 && plot_top <= last_plot_row && (gpu_available || cpu_available) {
+    if row < last_content_row
+        && plot_height >= 1
+        && plot_top <= last_plot_row
+        && (gpu_available || cpu_available)
+    {
         if gpu_available {
             grid.at(
                 rx + 2,
@@ -508,7 +529,25 @@ fn render_hardware(
 
     // Footer row: sensor scope on the left, load averages on the right, the
     // way btop places them. CPU package power has no macOS API, so it is not
-    // shown at all instead of filling the row with `--`.
+    // shown at all instead of filling the row with `--`. In a tight panel
+    // (e.g. height 7) the history/alert rows already occupy the footer row;
+    // `row` is the next free row, so only draw when no content reached it.
+    let footer_row = top + top_h.saturating_sub(2);
+    if top_h >= 2 && row <= footer_row {
+        draw_footer(grid, frame, theme, rx, footer_row, rw);
+    }
+}
+
+fn draw_footer(
+    grid: &mut Grid,
+    frame: &Frame<'_>,
+    theme: &Theme,
+    rx: usize,
+    footer_row: usize,
+    rw: usize,
+) {
+    let inner_width = rw.saturating_sub(4);
+    let right_at = |text: &str| rx + rw - 1 - text.chars().count();
     let load_text = frame.load_avg_text();
     let scope_width = inner_width.saturating_sub(load_text.chars().count() + 1);
     let footer_text = match frame.sensor_hint() {
@@ -521,14 +560,14 @@ fn render_hardware(
     };
     grid.at(
         rx + 2,
-        top + top_h - 2,
+        footer_row,
         Some(theme.muted),
         &footer_text,
         scope_width,
     );
     grid.at(
         right_at(&load_text),
-        top + top_h - 2,
+        footer_row,
         Some(theme.muted),
         &load_text,
         load_text.chars().count(),
@@ -851,7 +890,7 @@ fn render_memory_config(
     );
 }
 
-fn render_local_memory(
+pub(super) fn render_local_memory(
     grid: &mut Grid,
     frame: &Frame<'_>,
     theme: &Theme,
@@ -872,17 +911,15 @@ fn render_local_memory(
         ),
         w - 4,
     );
-    grid.at(
-        x + 2,
-        y + 2,
-        Some(theme.muted),
-        &format!(
-            "Compressed {} GiB | Wired {} GiB",
-            frame.compressed_gib(),
-            frame.wired_gib()
-        ),
-        w - 4,
-    );
+    let compressed = frame.compressed_gib();
+    let wired = frame.wired_gib();
+    let memory = format!("Compressed {compressed} GiB | Wired {wired} GiB");
+    let memory = if memory.len() <= w - 4 {
+        memory
+    } else {
+        format!("Comp {compressed} | Wired {wired} GiB")
+    };
+    grid.at(x + 2, y + 2, Some(theme.muted), &memory, w - 4);
     grid.at(
         x + 2,
         y + 3,
@@ -938,7 +975,14 @@ fn render_local_memory(
     }
 }
 
-fn render_disk_io(grid: &mut Grid, frame: &Frame<'_>, theme: &Theme, x: usize, y: usize, w: usize) {
+pub(super) fn render_disk_io(
+    grid: &mut Grid,
+    frame: &Frame<'_>,
+    theme: &Theme,
+    x: usize,
+    y: usize,
+    w: usize,
+) {
     draw_box(grid, theme, x, y, w, 6, "[LOCAL] DISK I/O");
     if let Some(volume) = &frame.sample.volume {
         grid.at(

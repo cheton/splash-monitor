@@ -5,9 +5,32 @@ pub type OptU64 = Option<u64>;
 
 pub const MISSING: &str = "--";
 
+#[derive(Debug, Clone, Default)]
+pub struct InferenceScope {
+    pub active: Option<u64>,
+    pub queued: Option<u64>,
+    pub prefill: Option<u64>,
+    pub decode: Option<u64>,
+    pub metal_current: Option<u64>,
+    pub metal_limit: Option<u64>,
+    pub cache_model: Option<String>,
+    pub active_model: Option<String>,
+    pub model_prefill: Option<u64>,
+    pub model_decode: Option<u64>,
+    pub cache_used: Option<u64>,
+    pub cache_limit: Option<u64>,
+    pub spill_requests: Option<u64>,
+    pub spill_bytes: Option<u64>,
+    pub context: Option<u64>,
+    pub resident: Option<u64>,
+    pub spilled_bound: Option<u64>,
+    pub kv_capacity: Option<u64>,
+}
+
 #[derive(Debug, Clone)]
 pub struct SplashView {
     pub online: bool,
+    pub scope: InferenceScope,
     /// True when this view came from the oMLX gateway fallback rather than a
     /// direct Splash `/status` answer. The header labels it "GATEWAY".
     pub gateway: bool,
@@ -151,41 +174,53 @@ pub fn parse_status(body: Option<&str>) -> SplashView {
     let weights_object = matches!(path(&root, &["weights"]), Some(Value::Object(_)));
     let disk_present = matches!(path(&root, &["disk"]), Some(Value::Object(_)));
 
+    let scope = InferenceScope {
+        active: path(&root, &["active_requests"])
+            .and_then(Value::as_array)
+            .map(|items| items.len() as u64),
+        queued: opt_u64(&root, &["scheduler", "queued"]),
+        prefill: opt_u64(&root, &["scheduler", "prefilling"]),
+        decode: opt_u64(&root, &["scheduler", "decoding"]),
+        metal_current: opt_u64(&root, &["memory_actual", "current_bytes"]),
+        metal_limit: opt_u64(
+            &root,
+            &["memory_plan", "budget", "configured_memory_limit_bytes"],
+        ),
+        cache_used: opt_u64(&root, &["disk", "used_bytes"]),
+        cache_limit: opt_u64(&root, &["disk", "limit_bytes"]),
+        spill_requests: opt_u64(&root, &["kv_spill", "requests", "spill"]),
+        spill_bytes: opt_u64(&root, &["kv_spill", "pages", "spilled_bytes"]),
+        context: opt_u64(
+            &root,
+            &["memory_plan", "budget", "context_bounds", "window"],
+        )
+        .or_else(|| opt_u64(&root, &["capabilities", "max_context_tokens"])),
+        resident: opt_u64(
+            &root,
+            &["memory_plan", "budget", "context_bounds", "resident"],
+        ),
+        spilled_bound: opt_u64(
+            &root,
+            &["memory_plan", "budget", "context_bounds", "spilled"],
+        ),
+        kv_capacity: opt_u64(&root, &["memory_plan", "budget", "kv_capacity_tokens"]),
+        ..InferenceScope::default()
+    };
     SplashView {
         online: true,
         gateway: false,
-        metal_current: u64_or(&root, &["memory_actual", "current_bytes"], 0),
+        metal_current: scope.metal_current.unwrap_or(0),
         metal_peak: u64_or(&root, &["memory_actual", "peak_bytes"], 0),
-        metal_limit: u64_or(
-            &root,
-            &["memory_plan", "budget", "configured_memory_limit_bytes"],
-            0,
-        ),
-        context_window: integer(truthy(path(
-            &root,
-            &["memory_plan", "budget", "context_bounds", "window"],
-        )))
-        .or_else(|| integer(truthy(path(&root, &["capabilities", "max_context_tokens"]))))
-        .unwrap_or(0),
-        resident: u64_or(
-            &root,
-            &["memory_plan", "budget", "context_bounds", "resident"],
-            0,
-        ),
-        spilled_bound: u64_or(
-            &root,
-            &["memory_plan", "budget", "context_bounds", "spilled"],
-            0,
-        ),
-        kv_capacity: u64_or(&root, &["memory_plan", "budget", "kv_capacity_tokens"], 0),
-        active: match path(&root, &["active_requests"]) {
-            Some(Value::Array(items)) => items.len() as u64,
-            _ => 0,
-        },
-        spill_requests: u64_or(&root, &["kv_spill", "requests", "spill"], 0),
+        metal_limit: scope.metal_limit.unwrap_or(0),
+        context_window: scope.context.unwrap_or(0),
+        resident: scope.resident.unwrap_or(0),
+        spilled_bound: scope.spilled_bound.unwrap_or(0),
+        kv_capacity: scope.kv_capacity.unwrap_or(0),
+        active: scope.active.unwrap_or(0),
+        spill_requests: scope.spill_requests.unwrap_or(0),
         resident_requests: u64_or(&root, &["kv_spill", "requests", "resident"], 0),
         spilled_pages: u64_or(&root, &["kv_spill", "pages", "spilled"], 0),
-        spilled_bytes: u64_or(&root, &["kv_spill", "pages", "spilled_bytes"], 0),
+        spilled_bytes: scope.spill_bytes.unwrap_or(0),
         kv_write_bytes: u64_or(&root, &["kv_spill", "write_through", "bytes"], 0),
         kv_read_bytes: u64_or(&root, &["kv_spill", "block_cache", "read_bytes"], 0),
         idle_secs: if weights_object {
@@ -223,21 +258,21 @@ pub fn parse_status(body: Option<&str>) -> SplashView {
             None => MISSING.to_string(),
         },
         disk_present,
-        cache_used: u64_or(&root, &["disk", "used_bytes"], 0),
+        cache_used: scope.cache_used.unwrap_or(0),
         cache_capacity: u64_or(&root, &["disk", "capacity_bytes"], 0),
-        cache_limit: u64_or(&root, &["disk", "limit_bytes"], 0),
+        cache_limit: scope.cache_limit.unwrap_or(0),
         cache_volume_free: u64_or(&root, &["disk", "volume_available_bytes"], 0),
         cache_writes_gated: flag_or_dash(&root, &["disk", "writes_gated"]),
         cache_persistent: flag_or_dash(&root, &["disk", "persistent"]),
         disk_read_total: opt_u64(&root, &["disk", "read_bytes"]),
         disk_written_total: opt_u64(&root, &["disk", "written_bytes"]),
         decode_tokens_total: opt_u64(&root, &["metrics", "decode_output_tokens"]),
-        scheduler_queued: u64_or(&root, &["scheduler", "queued"], 0),
+        scheduler_queued: scope.queued.unwrap_or(0),
         scheduler_waiting: u64_or(&root, &["scheduler", "waiting_resources"], 0)
             + u64_or(&root, &["scheduler", "waiting_prefix"], 0)
             + u64_or(&root, &["scheduler", "waiting_mask"], 0),
-        scheduler_prefill: u64_or(&root, &["scheduler", "prefilling"], 0),
-        scheduler_decode: u64_or(&root, &["scheduler", "decoding"], 0),
+        scheduler_prefill: scope.prefill.unwrap_or(0),
+        scheduler_decode: scope.decode.unwrap_or(0),
         thermal_state: str_or_dash(&root, &["thermal_state"]),
         cache_hits: opt_u64(&root, &["cache", "hits"]),
         disk_hit_tokens: opt_u64(&root, &["cache", "kv_disk_hit_tokens"]),
@@ -248,6 +283,7 @@ pub fn parse_status(body: Option<&str>) -> SplashView {
         cache_write_budget: opt_u64(&root, &["disk", "write_budget_bytes"]),
         ttft_p95: opt_num(&root, &["metrics", "ttft_ms", "p95"]),
         prefill_tps: opt_num(&root, &["metrics", "prefill_tokens_per_second"]),
+        scope,
     }
 }
 
@@ -273,27 +309,52 @@ pub fn parse_gateway_stats(body: Option<&str>) -> SplashView {
                 .find(|item| item.get("cache_tier").and_then(Value::as_str) == Some("splash"))
                 .or_else(|| items.first())
         });
-    // `active_models.models[0]` carries request counts and memory totals.
+    // Legacy single-frame request counts come from the first reported model.
     let active_model = path(&root, &["active_models", "models"])
         .and_then(Value::as_array)
         .and_then(|items| items.first());
 
-    let model = cache_model.or(active_model).cloned().unwrap_or(Value::Null);
+    let model = cache_model.or(active_model).unwrap_or(&Value::Null);
 
-    let cache = model.get("splash_cache").cloned().unwrap_or(Value::Null);
+    let cache = model.get("splash_cache").unwrap_or(&Value::Null);
     let pressure = path(&root, &["active_models", "memory_pressure"]);
 
+    let scope = InferenceScope {
+        active: opt_u64(&root, &["active_models", "total_active_requests"]),
+        queued: opt_u64(&root, &["active_models", "total_waiting_requests"]),
+        metal_current: opt_u64(&root, &["active_models", "model_memory_used"]),
+        metal_limit: opt_u64(&root, &["active_models", "model_memory_max"]),
+        cache_model: cache_model
+            .and_then(|model| model.get("id"))
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        active_model: active_model
+            .and_then(|model| model.get("id"))
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        model_prefill: active_model
+            .and_then(|model| model.get("prefilling"))
+            .and_then(Value::as_array)
+            .map(|items| items.len() as u64),
+        model_decode: active_model
+            .and_then(|model| model.get("generating"))
+            .and_then(Value::as_array)
+            .map(|items| items.len() as u64),
+        cache_used: cache_model.and_then(|model| integer(model.get("total_size_bytes"))),
+        cache_limit: cache_model.and_then(|model| integer(model.get("max_size_bytes"))),
+        ..InferenceScope::default()
+    };
     SplashView {
         online: true,
         gateway: true,
-        metal_current: opt_u64(&root, &["active_models", "model_memory_used"]).unwrap_or(0),
+        metal_current: scope.metal_current.unwrap_or(0),
         metal_peak: 0,
-        metal_limit: opt_u64(&root, &["active_models", "model_memory_max"]).unwrap_or(0),
+        metal_limit: scope.metal_limit.unwrap_or(0),
         context_window: 0,
         resident: 0,
         spilled_bound: 0,
         kv_capacity: 0,
-        active: opt_u64(&root, &["active_models", "total_active_requests"]).unwrap_or(0),
+        active: scope.active.unwrap_or(0),
         spill_requests: 0,
         resident_requests: 0,
         spilled_pages: 0,
@@ -310,20 +371,12 @@ pub fn parse_gateway_stats(body: Option<&str>) -> SplashView {
         decode_rate: opt_num(&root, &["avg_generation_tps"]),
         gap_p95: None,
         prefill_ms: None,
-        phase: {
-            let count = |key: &str| {
-                active_model
-                    .and_then(|m| m.get(key))
-                    .and_then(Value::as_array)
-                    .is_some_and(|items| !items.is_empty())
-            };
-            if count("generating") {
-                "decoding".to_string()
-            } else if count("prefilling") {
-                "prefilling".to_string()
-            } else {
-                "idle".to_string()
-            }
+        phase: if scope.model_decode.unwrap_or(0) > 0 {
+            "decoding".to_string()
+        } else if scope.model_prefill.unwrap_or(0) > 0 {
+            "prefilling".to_string()
+        } else {
+            "idle".to_string()
         },
         prompt_tokens: 0,
         prompt_processed: 0,
@@ -340,16 +393,10 @@ pub fn parse_gateway_stats(body: Option<&str>) -> SplashView {
         disk_read_total: None,
         disk_written_total: None,
         decode_tokens_total: opt_u64(&root, &["total_completion_tokens"]),
-        scheduler_queued: opt_u64(&root, &["active_models", "total_waiting_requests"]).unwrap_or(0),
+        scheduler_queued: scope.queued.unwrap_or(0),
         scheduler_waiting: 0,
-        scheduler_prefill: active_model
-            .and_then(|m| m.get("prefilling"))
-            .and_then(Value::as_array)
-            .map_or(0, |items| items.len() as u64),
-        scheduler_decode: active_model
-            .and_then(|m| m.get("generating"))
-            .and_then(Value::as_array)
-            .map_or(0, |items| items.len() as u64),
+        scheduler_prefill: scope.model_prefill.unwrap_or(0),
+        scheduler_decode: scope.model_decode.unwrap_or(0),
         thermal_state: MISSING.to_string(),
         cache_hits: integer(model.get("hits")),
         disk_hit_tokens: integer(cache.get("kv_disk_hit_tokens")),
@@ -366,6 +413,7 @@ pub fn parse_gateway_stats(body: Option<&str>) -> SplashView {
         cache_write_budget: None,
         ttft_p95: None,
         prefill_tps: opt_num(&root, &["avg_prefill_tps"]),
+        scope,
     }
 }
 
@@ -376,6 +424,7 @@ impl SplashView {
         SplashView {
             online: false,
             gateway: false,
+            scope: InferenceScope::default(),
             metal_current: 0,
             metal_peak: 0,
             metal_limit: 0,

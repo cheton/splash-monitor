@@ -1,5 +1,21 @@
 # Scripts
 
+## Interactive E2E screenshots
+
+The PTY suite drives the built monitor against local fixture servers. It checks
+what appears on screen before exporting any screenshots. `agg` and `ffmpeg`
+are only required when exporting images.
+
+```sh
+out=$(mktemp -d)
+SPLASH_E2E_SCREENSHOTS="$out" cargo test --test interactive
+printf 'Screenshots: %s\n' "$out"
+```
+
+The PNGs show the three Splash pages and the oMLX Gateway scope split. They
+are rendered from captured terminal output, not from mockups or snapshots
+drawn by the test.
+
 ## record-previews.sh
 
 Re-records `previews/demo.gif` from a live dashboard session.

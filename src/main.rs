@@ -2,7 +2,7 @@
 
 use std::env;
 use std::io::{IsTerminal, Write};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use splash_monitor::{
     cli, csv, http, macos, render, state, status,
@@ -95,11 +95,13 @@ fn main() {
     term::install_signal_handlers();
     let _terminal = term::InteractiveTerminal::enter();
 
-    loop {
+    let interval = Duration::from_secs(options.interval);
+    let mut page = 0;
+    let stdout = std::io::stdout();
+    'sample: loop {
         if term::SHUTDOWN_REQUESTED.load(std::sync::atomic::Ordering::SeqCst) {
             break;
         }
-        let (cols, rows) = terminal_size(false);
         let (view, sample, rates, now) = collect_frame(&mut probe, &mut dashboard, &options);
         for event in dashboard.state.notifications(&sample) {
             let _ = std::io::stdout().write_all(b"\x07");
@@ -113,18 +115,51 @@ fn main() {
             }
         }
         let frame = build_frame(&options, &dashboard.state, &view, &sample, &rates, now);
-        let layout = render::render(&frame, options.color, &theme, cols, rows);
-        let mut out = std::io::stdout();
-        let _ = out.write_all(layout.as_bytes());
-        let _ = out.flush();
+        let sampled = Instant::now();
         if let Some(log) = &log {
             if log.write_frame(&frame, now).is_err() {
+                _terminal.restore();
                 eprintln!("Cannot append to log file; stopping.");
                 std::process::exit(1);
             }
         }
-        if term::wait_for_quit(Duration::from_secs(options.interval)) {
-            break;
+
+        loop {
+            let (cols, rows) = terminal_size(false);
+            let layout = render::render_page(&frame, options.color, &theme, cols, rows, page);
+            {
+                let mut out = stdout.lock();
+                let _ = out.write_all(layout.as_bytes());
+                let _ = out.flush();
+            }
+
+            loop {
+                if term::SHUTDOWN_REQUESTED.load(std::sync::atomic::Ordering::SeqCst) {
+                    break 'sample;
+                }
+                let remaining = interval.saturating_sub(sampled.elapsed());
+                if remaining.is_zero() {
+                    continue 'sample;
+                }
+                // Check the shutdown flag even if poll is restarted by the OS.
+                match term::wait_for_input(remaining.min(Duration::from_millis(100))) {
+                    term::Input::Quit => break 'sample,
+                    term::Input::Resize => break,
+                    term::Input::Page(next) if next != page => {
+                        page = next;
+                        break;
+                    }
+                    term::Input::Next => {
+                        page = (page + 1) % 3;
+                        break;
+                    }
+                    term::Input::Previous => {
+                        page = (page + 2) % 3;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 }
