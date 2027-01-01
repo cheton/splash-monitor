@@ -11,7 +11,9 @@
   <img src="https://img.shields.io/badge/License-Apache_2.0-blue" alt="License: Apache-2.0">
 </p>
 
-[Full dashboard screenshot with CPU temperature history and 70°C / 80°C markers](docs/screenshots/full-dashboard.png)
+| Live sensors | DEMO — fixture data, not live sensor readings |
+|:--|:--|
+| ![Live CPU temperature history with 70°C and 80°C markers](docs/screenshots/full-dashboard.png) | ![DEMO: CPU package fixture at 82.3°C for over one minute](docs/screenshots/demo-over-80c.png) |
 
 ## What you see
 
