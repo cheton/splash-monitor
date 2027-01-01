@@ -11,6 +11,8 @@
   <img src="https://img.shields.io/badge/License-Apache_2.0-blue" alt="License: Apache-2.0">
 </p>
 
+[Full dashboard screenshot with CPU temperature history and 70°C / 80°C markers](docs/screenshots/full-dashboard.png)
+
 ## What you see
 
 - Inference throughput and request phases: decode tokens/s, prefill rate, TTFT and decode gap percentiles.
