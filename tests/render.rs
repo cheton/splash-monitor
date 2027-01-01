@@ -36,6 +36,78 @@ const INFERENCE: &str = "[SPLASH] INFERENCE / REQUESTS";
 const HARDWARE: &str = "[LOCAL] CPU / GPU";
 const CACHE: &str = "[SPLASH] CACHE / KV SPILL";
 const LOCAL_MEMORY: &str = "[LOCAL] MEMORY";
+
+#[test]
+fn package_curve_uses_the_same_scale_as_both_markers() {
+    let mut h = common::Harness::offline();
+    for (i, temp) in [60.0, 70.0, 80.0, 85.0].into_iter().enumerate() {
+        h.sample.cpu_package = Some(temp);
+        h.state
+            .update_frame(&h.view, &h.sample, common::NOW + i as i64);
+    }
+    let rows = h.visible_rows(100, 30);
+    let curve = rows.iter().position(|row| row.contains("▂▄▆▇")).unwrap();
+    assert!(rows[curve].contains("CPU 85.0°C"));
+    assert!(rows[curve].contains("▄ 70°C ▆ 80°C"));
+    assert!(rows[curve + 1].contains("over 80°C for 0s"));
+}
+
+#[test]
+fn package_curve_breaks_across_missing_readings_and_times_visible_samples() {
+    let mut h = common::Harness::offline();
+    for (seconds, temp) in [
+        (0, Some(60.0)),
+        (7, Some(65.0)),
+        (12, None),
+        (17, Some(70.0)),
+        (60, Some(80.0)),
+    ] {
+        h.sample.cpu_package = temp;
+        h.state
+            .update_frame(&h.view, &h.sample, common::NOW + seconds);
+    }
+    let screen = h.render(100, 30, false);
+    assert!(screen.contains("▂▃ ▄ ▆"));
+    assert!(screen.contains("last 1m"));
+
+    // Once the old gaps scroll off the left edge, only visible times count.
+    for i in 1..=30 {
+        h.state
+            .update_frame(&h.view, &h.sample, common::NOW + 60 + i * 5);
+    }
+    let rows = h.visible_rows(100, 30);
+    let curve = rows
+        .iter()
+        .find(|row| row.contains("CPU 80.0°C") && row.contains("last "))
+        .unwrap();
+    let visible = curve.split("▄ 70°C").next().unwrap().matches('▆').count();
+    assert!(curve.contains(&format!("last {}s", (visible - 1) * 5)));
+}
+
+#[test]
+fn full_dashboard_prioritizes_hot_streak_and_restores_warm_elapsed() {
+    let mut h = common::Harness::with(
+        None,
+        SystemSample {
+            cpu_package: Some(75.0),
+            ..Default::default()
+        },
+    );
+    h.sample.cpu_package = Some(82.3);
+    h.state.update_frame(&h.view, &h.sample, common::NOW + 10);
+    h.sample.cpu_active_ratio = Some(0.75);
+    h.state.update_frame(&h.view, &h.sample, common::NOW + 200);
+    let screen = h.render(100, 30, false);
+    assert!(screen.contains("CPU 82.3°C - over 80°C for 3m 10s"));
+    assert!(!screen.contains("over 70°C"));
+    assert!(screen.contains("! CPU 75.0% - over 70% for 0s"));
+
+    h.sample.cpu_package = Some(80.0);
+    h.state.update_frame(&h.view, &h.sample, common::NOW + 201);
+    let screen = h.render(100, 30, false);
+    assert!(screen.contains("CPU 80.0°C - over 70°C for 3m 21s"));
+    assert!(!screen.contains("over 80°C"));
+}
 const DISK_IO: &str = "[LOCAL] DISK I/O";
 const MEMORY: &str = "[SPLASH] MEMORY / CONFIG";
 const STATUS: &str = "[SPLASH] STATUS";

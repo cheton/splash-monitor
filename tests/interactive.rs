@@ -162,6 +162,8 @@ fn interactive_run_enters_the_alternate_screen_and_restores_on_quit() {
     let text = pty.finish();
 
     assert_eq!(status.code(), Some(0), "exit code for stream: {text}");
+    assert_eq!(text.matches('\x07').count(), 1);
+    assert!(text.contains("over 70°C for 0s"));
     assert!(text.contains("\x1b[?1049h"), "alternate screen not entered");
     assert!(
         text.contains("\x1b[?1049l"),

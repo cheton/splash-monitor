@@ -10,6 +10,16 @@ pub fn build_agent() -> ureq::Agent {
         .new_agent()
 }
 
+/// Best effort, using the same three-second deadline but no server credentials.
+pub fn post_notification(agent: &ureq::Agent, url: &str, event: &crate::state::Notification) {
+    if let Ok(body) = serde_json::to_vec(event) {
+        let _ = agent
+            .post(url)
+            .header("Content-Type", "application/json")
+            .send(body);
+    }
+}
+
 /// `GET {base_url}/status`. Transport errors, non-2xx answers and body read
 /// failures all mean "offline": no status text. A `Bearer` header is sent when
 /// a key is given, which Splash requires whenever it was started with

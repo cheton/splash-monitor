@@ -101,6 +101,17 @@ fn main() {
         }
         let (cols, rows) = terminal_size(false);
         let (view, sample, rates, now) = collect_frame(&mut probe, &mut dashboard, &options);
+        for event in dashboard.state.notifications(&sample) {
+            let _ = std::io::stdout().write_all(b"\x07");
+            notify_macos(event.message);
+            if let Some(url) = &options.notify_url {
+                let agent = dashboard.agent.clone();
+                let url = url.clone();
+                let _ = std::thread::Builder::new().spawn(move || {
+                    http::post_notification(&agent, &url, &event);
+                });
+            }
+        }
         let frame = build_frame(&options, &dashboard.state, &view, &sample, &rates, now);
         let layout = render::render(&frame, options.color, &theme, cols, rows);
         let mut out = std::io::stdout();
@@ -116,6 +127,28 @@ fn main() {
             break;
         }
     }
+}
+
+fn notify_macos(message: &'static str) {
+    #[cfg(target_os = "macos")]
+    {
+        use std::process::{Command, Stdio};
+
+        // Never block the sampling loop on Notification Center.
+        let _ = std::thread::Builder::new().spawn(move || {
+            let _ = Command::new("/usr/bin/osascript")
+                .arg("-e")
+                .arg(format!(
+                    r#"display notification "{message}" with title "Splash Monitor""#
+                ))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = message;
 }
 
 fn build_probe(options: &cli::Options) -> Box<dyn system::SystemProbe> {
@@ -144,7 +177,6 @@ fn collect_frame(
     state::FrameRates,
     i64,
 ) {
-    let now = now_epoch();
     let body = http::fetch_status(
         &dashboard.agent,
         &options.base_url,
@@ -164,6 +196,7 @@ fn collect_frame(
         }
     }
     let sample = probe.sample();
+    let now = now_epoch();
     let rates = dashboard.state.update_frame(&view, &sample, now);
     (view, sample, rates, now)
 }
@@ -253,21 +286,19 @@ fn run_json(options: &cli::Options) {
     let agent = http::build_agent();
     let mut dashboard = state::DashboardState::default();
 
-    let now = now_epoch();
     let view = status::parse_status(
         http::fetch_status(&agent, &options.base_url, options.api_key.as_deref()).as_deref(),
     );
     let first = probe.sample();
-    dashboard.update_frame(&view, &first, now);
+    dashboard.update_frame(&view, &first, now_epoch());
 
     // CPU ratios and GPU watts are differences between two samples.
     std::thread::sleep(Duration::from_secs(1));
-    let now = now_epoch();
     let view = status::parse_status(
         http::fetch_status(&agent, &options.base_url, options.api_key.as_deref()).as_deref(),
     );
     let sample = probe.sample();
-    dashboard.update_frame(&view, &sample, now);
+    dashboard.update_frame(&view, &sample, now_epoch());
 
     let value = serde_json::json!({
         "cpu_active_ratio": sample.cpu_active_ratio.map(round3),
